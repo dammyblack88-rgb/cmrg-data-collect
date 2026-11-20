@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import BackgroundVideo from './BackgroundVideo.jsx';
 import CmrgBrandLogo from './CmrgBrandLogo.jsx';
+import HelpAssistant from './HelpAssistant.jsx';
 
 const requestedRoles = [
   'Enumerator',
@@ -439,6 +440,7 @@ export default function AuthPage({
           </details>
         </div>
       </section>
+      <HelpAssistant context="welcome" />
     </main>
   );
 }

@@ -2,19 +2,33 @@ import React, { useEffect, useRef, useState } from 'react';
 import { answerHelpQuestion } from './helpAssistant.js';
 import './HelpAssistant.css';
 
-const welcomeMessage = {
+const workspaceWelcome = {
   id: 'welcome',
   role: 'assistant',
   text: 'Hi! I’m the CMRG Assistant. Ask me about questionnaires, field assignments, offline collection, quality checks or exports.',
 };
 
-const suggestions = [
+const publicWelcome = {
+  id: 'welcome',
+  role: 'assistant',
+  text: 'Welcome to CMRG Data Collect. I can explain how projects move from questionnaire design to field collection, review and export. Ask about a feature or choose a question below.',
+};
+
+const workspaceSuggestions = [
   'How do I assign a questionnaire?',
   'How does offline sync work?',
   'How do I review interview audio?',
 ];
 
-export default function HelpAssistant() {
+const publicSuggestions = [
+  'How does the platform work?',
+  'What can an enumerator do?',
+  'How do GPS checks work?',
+];
+
+export default function HelpAssistant({ context = 'workspace' }) {
+  const welcomeMessage = context === 'welcome' ? publicWelcome : workspaceWelcome;
+  const suggestions = context === 'welcome' ? publicSuggestions : workspaceSuggestions;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState([welcomeMessage]);
@@ -58,7 +72,7 @@ export default function HelpAssistant() {
               <span className="cmrg-assistant__mark" aria-hidden="true">C</span>
               <span>
                 <strong>CMRG Assistant</strong>
-                <small>In-app help · stays on this device</small>
+                <small>{context === 'welcome' ? 'Platform guide · stays in this browser' : 'In-app help · stays on this device'}</small>
               </span>
             </div>
             <div className="cmrg-assistant__controls">
@@ -91,7 +105,7 @@ export default function HelpAssistant() {
           </div>
 
           <p className="cmrg-assistant__privacy">
-            Replies use built-in help notes, not a generative AI model. Prompts are not sent to a server; don’t enter respondent data here.
+            Replies use built-in help notes, not a generative AI model. Prompts stay in this browser; don’t enter respondent or account data here.
           </p>
           <form
             className="cmrg-assistant__composer"

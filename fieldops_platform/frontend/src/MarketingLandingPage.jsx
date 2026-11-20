@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import BackgroundVideo from './BackgroundVideo.jsx';
 import CmrgBrandLogo from './CmrgBrandLogo.jsx';
+import HelpAssistant from './HelpAssistant.jsx';
 import './MarketingLandingPage.css';
 
 const workflow = [
@@ -224,6 +225,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
         </a>
         <span>Communication &amp; Marketing Research Group</span>
       </footer>
+      <HelpAssistant context="welcome" />
     </div>
   );
 }
