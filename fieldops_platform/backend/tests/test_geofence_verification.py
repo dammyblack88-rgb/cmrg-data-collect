@@ -35,7 +35,7 @@ Path(main.settings.upload_dir).mkdir(parents=True, exist_ok=True)
 from app.db import SessionLocal, engine
 from app.backup_crypto import BACKUP_MAGIC, decode_backup_key, decrypt_backup
 from app.backup_restore import restore_encrypted_backup
-from app.models import Assignment, AuditLog, FieldIncident, Form, FormVersion, IdentityVerification, QuestionnaireDraft, LocationPing, MediaAsset, Organization, Project, ProjectMembership, Submission, User
+from app.models import Assignment, AuditLog, FieldIncident, Form, FormVersion, IdentityVerification, QuestionnaireDraft, LocationPing, MediaAsset, Organization, Project, ProjectMembership, Submission, User, MessengerMessage
 from sqlalchemy.engine import URL
 
 
@@ -842,7 +842,10 @@ class GeofenceSubmissionTests(unittest.TestCase):
         dashboard = response.json()
         self.assertEqual(dashboard["stale_after_seconds"], 90)
         self.assertEqual(dashboard["stats"], {
-            "total_received": 1, "gps_captured": 1, "audio_uploaded": 1, "flagged": 1,
+            "total_received": 1, "gps_captured": 1, "audio_uploaded": 1,
+            "flagged": 1, "active_projects": 0, "interviews_today": 1,
+            "pending_review": 1, "geofence_checked": 1, "geofence_passed": 1,
+            "geofence_pass_rate": 100.0,
         })
         analytics = dashboard["analytics"]
         self.assertEqual(len(analytics["daily_received"]), 14)
@@ -3058,6 +3061,32 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.assertEqual(websocket.accepted_subprotocol, "cmrg-auth")
             websocket.close()
 
+    def test_live_socket_accepts_cookie_auth_without_unoffered_subprotocol(self):
+        with SessionLocal() as db:
+            user = db.get(User, self.reviewer_id)
+            user.role = "org_admin"
+            db.commit()
+        token = main.make_token(self.reviewer_id)
+
+        with self.client.websocket_connect(
+            f"/api/live/{self.organization_id}",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Cookie": f"cmrg_session={token}",
+            },
+        ) as websocket:
+            self.assertIsNone(websocket.accepted_subprotocol)
+            response = self.client.post(
+                "/api/submissions",
+                json=self._payload(),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            event = websocket.receive_json()
+            while event.get("type") != "submission":
+                event = websocket.receive_json()
+            self.assertEqual(event["type"], "submission")
+            self.assertEqual(event["id"], response.json()["id"])
+
     def test_cors_rejects_untrusted_browser_origin(self):
         response = self.client.options(
             "/api/me",
@@ -5039,6 +5068,355 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 403,
             )
             self.assertNotEqual(enumerator_b_id, self.user_id)
+        finally:
+            main.app.dependency_overrides[main.current_user] = prior_override
+
+    def test_project_messenger_enforces_assignment_scope_and_tracks_read_receipts(self):
+        with SessionLocal() as db:
+            project = Project(
+                organization_id=self.organization_id,
+                project_code=f"messenger-{uuid.uuid4().hex[:8]}",
+                name="Messenger test project",
+                status="active",
+                created_by=self.admin_id,
+            )
+            db.add(project)
+            db.flush()
+            form = db.get(Form, self.form_id)
+            form.project_id = project.id
+            assignment = Assignment(
+                organization_id=self.organization_id,
+                project_id=project.id,
+                form_id=form.id,
+                enumerator_id=self.user_id,
+                assigned_by=self.admin_id,
+                status="active",
+            )
+            db.add_all([
+                assignment,
+                ProjectMembership(
+                    organization_id=self.organization_id,
+                    project_id=project.id,
+                    user_id=self.reviewer_id,
+                    added_by=self.admin_id,
+                ),
+            ])
+            outsider = User(
+                organization_id=self.organization_id,
+                full_name="Unassigned Enumerator",
+                email=f"{uuid.uuid4().hex}@example.test",
+                password_hash="unused",
+                access_code="876543",
+                role="enumerator",
+            )
+            db.add(outsider)
+            db.commit()
+            project_id = project.id
+            outsider_id = outsider.id
+
+        prior_override = main.app.dependency_overrides[main.current_user]
+        main.app.dependency_overrides[main.current_user] = self._current_reviewer
+        try:
+            channel = self.client.post(
+                f"/api/messenger/projects/{project_id}/broadcast",
+            )
+            self.assertEqual(channel.status_code, 200, channel.text)
+            thread_id = channel.json()["id"]
+
+            main.app.dependency_overrides[main.current_user] = self._current_user
+            listed = self.client.get("/api/messenger/threads")
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual([item["id"] for item in listed.json()], [thread_id])
+
+            client_id = f"field-{uuid.uuid4().hex}"
+            sent = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": client_id,
+                    "body": "Arrived at the approved interview location.",
+                    "latitude": 6.5244,
+                    "longitude": 3.3792,
+                },
+            )
+            self.assertEqual(sent.status_code, 201, sent.text)
+            duplicate = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": client_id,
+                    "body": "Arrived at the approved interview location.",
+                    "latitude": 6.5244,
+                    "longitude": 3.3792,
+                },
+            )
+            self.assertEqual(duplicate.status_code, 200, duplicate.text)
+            self.assertEqual(duplicate.json()["id"], sent.json()["id"])
+
+            main.app.dependency_overrides[main.current_user] = self._current_reviewer
+            read = self.client.post(f"/api/messenger/threads/{thread_id}/read")
+            self.assertEqual(read.status_code, 200, read.text)
+
+            main.app.dependency_overrides[main.current_user] = self._current_user
+            messages = self.client.get(
+                f"/api/messenger/threads/{thread_id}/messages",
+            )
+            self.assertEqual(messages.status_code, 200, messages.text)
+            self.assertEqual(len(messages.json()), 1)
+            receipt = messages.json()[0]["read_receipts"]
+            self.assertEqual([item["user_id"] for item in receipt], [self.reviewer_id])
+
+            bad_photo = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": f"photo-{uuid.uuid4().hex}",
+                    "photo_base64": base64.b64encode(b"not an image").decode(),
+                    "photo_mime": "image/png",
+                },
+            )
+            self.assertEqual(bad_photo.status_code, 422, bad_photo.text)
+            image_bytes = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lE8AAAAASUVORK5CYII=",
+            )
+            photo_message = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": f"photo-{uuid.uuid4().hex}",
+                    "photo_base64": base64.b64encode(image_bytes).decode(),
+                    "photo_mime": "image/png",
+                },
+            )
+            self.assertEqual(photo_message.status_code, 201, photo_message.text)
+            photo_response = self.client.get(photo_message.json()["photo_url"])
+            self.assertEqual(photo_response.status_code, 200, photo_response.text)
+            self.assertEqual(photo_response.content, image_bytes)
+
+            with SessionLocal() as db:
+                self.assertEqual(
+                    db.query(MessengerMessage).filter_by(
+                        thread_id=thread_id,
+                    ).count(),
+                    2,
+                )
+
+            def current_outsider():
+                with SessionLocal() as db:
+                    return db.get(User, outsider_id)
+
+            main.app.dependency_overrides[main.current_user] = current_outsider
+            self.assertEqual(self.client.get("/api/messenger/threads").json(), [])
+            self.assertEqual(
+                self.client.get(
+                    f"/api/messenger/threads/{thread_id}/messages",
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.get(photo_message.json()["photo_url"]).status_code,
+                404,
+            )
+        finally:
+            main.app.dependency_overrides[main.current_user] = prior_override
+
+    def test_messenger_broadcast_is_delivered_to_assigned_enumerator_socket(self):
+        with SessionLocal() as db:
+            project = Project(
+                organization_id=self.organization_id,
+                project_code=f"messenger-live-{uuid.uuid4().hex[:8]}",
+                name="Live messenger test",
+                status="active",
+                created_by=self.admin_id,
+            )
+            db.add(project)
+            db.flush()
+            form = db.get(Form, self.form_id)
+            form.project_id = project.id
+            db.add_all([
+                Assignment(
+                    organization_id=self.organization_id,
+                    project_id=project.id,
+                    form_id=form.id,
+                    enumerator_id=self.user_id,
+                    assigned_by=self.admin_id,
+                    status="active",
+                ),
+                ProjectMembership(
+                    organization_id=self.organization_id,
+                    project_id=project.id,
+                    user_id=self.reviewer_id,
+                    added_by=self.admin_id,
+                ),
+            ])
+            db.commit()
+            project_id = project.id
+
+        prior_override = main.app.dependency_overrides[main.current_user]
+        main.app.dependency_overrides[main.current_user] = self._current_reviewer
+        try:
+            thread = self.client.post(
+                f"/api/messenger/projects/{project_id}/broadcast",
+            ).json()
+            token = main.make_token(self.user_id)
+            with self.client.websocket_connect(
+                f"/api/live/{self.organization_id}",
+                subprotocols=["cmrg-auth", token],
+            ) as websocket:
+                self.assertEqual(websocket.accepted_subprotocol, "cmrg-auth")
+                sent = self.client.post(
+                    f"/api/messenger/threads/{thread['id']}/messages",
+                    json={
+                        "client_id": f"live-{uuid.uuid4().hex}",
+                        "body": "Supervisor dispatch test",
+                    },
+                )
+                self.assertEqual(sent.status_code, 201, sent.text)
+                event = websocket.receive_json()
+                self.assertEqual(event["type"], "messenger_message")
+                self.assertEqual(event["thread_id"], thread["id"])
+                self.assertEqual(event["message"]["body"], "Supervisor dispatch test")
+                main.app.dependency_overrides[main.current_user] = self._current_user
+                read = self.client.post(f"/api/messenger/threads/{thread['id']}/read")
+                self.assertEqual(read.status_code, 200, read.text)
+                receipt = websocket.receive_json()
+                self.assertEqual(receipt["type"], "messenger_read")
+                self.assertEqual(receipt["message_ids"], [sent.json()["id"]])
+        finally:
+            main.app.dependency_overrides[main.current_user] = prior_override
+
+    def test_direct_messenger_is_limited_to_supervisor_and_assigned_enumerator(self):
+        with SessionLocal() as db:
+            project = Project(
+                organization_id=self.organization_id,
+                project_code=f"messenger-direct-{uuid.uuid4().hex[:8]}",
+                name="Direct support test",
+                status="active",
+                created_by=self.admin_id,
+            )
+            db.add(project)
+            db.flush()
+            form = db.get(Form, self.form_id)
+            form.project_id = project.id
+            assignment = Assignment(
+                organization_id=self.organization_id,
+                project_id=project.id,
+                form_id=form.id,
+                enumerator_id=self.user_id,
+                assigned_by=self.admin_id,
+                status="active",
+            )
+            db.add_all([
+                assignment,
+                ProjectMembership(
+                    organization_id=self.organization_id,
+                    project_id=project.id,
+                    user_id=self.reviewer_id,
+                    added_by=self.admin_id,
+                ),
+            ])
+            db.flush()
+            submission = Submission(
+                organization_id=self.organization_id,
+                form_id=form.id,
+                assignment_id=assignment.id,
+                enumerator_id=self.user_id,
+                instance_id=f"qc-{uuid.uuid4().hex}",
+                answers={"response": "synthetic QC test"},
+                review_status="pending",
+                submitted_at=datetime.now(timezone.utc),
+            )
+            db.add(submission)
+            db.commit()
+            project_id = project.id
+            submission_id = submission.id
+
+        prior_override = main.app.dependency_overrides[main.current_user]
+        main.app.dependency_overrides[main.current_user] = self._current_reviewer
+        try:
+            created = self.client.post(
+                "/api/messenger/direct",
+                json={
+                    "project_id": project_id,
+                    "enumerator_id": self.user_id,
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            self.assertEqual(created.json()["kind"], "support_direct")
+            thread_id = created.json()["id"]
+            again = self.client.post(
+                "/api/messenger/direct",
+                json={
+                    "project_id": project_id,
+                    "enumerator_id": self.user_id,
+                },
+            )
+            self.assertEqual(again.status_code, 200, again.text)
+            self.assertEqual(again.json()["id"], thread_id)
+
+            reviewed = self.client.post(
+                f"/api/submissions/{submission_id}/review",
+                json={
+                    "status": "needs_correction",
+                    "note": "Audio recording is unclear/bad — please redo the interview.",
+                },
+            )
+            self.assertEqual(reviewed.status_code, 200, reviewed.text)
+            self.assertEqual(reviewed.json()["review_status"], "needs_correction")
+            sent = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": f"direct-{uuid.uuid4().hex}",
+                    "body": "Please call at the next safe break.",
+                    "submission_id": submission_id,
+                },
+            )
+            self.assertEqual(sent.status_code, 201, sent.text)
+            self.assertEqual(sent.json()["submission_id"], submission_id)
+
+            wrong_reference = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": f"wrong-ref-{uuid.uuid4().hex}",
+                    "body": "This reference should be rejected.",
+                    "submission_id": 999999,
+                },
+            )
+            self.assertEqual(wrong_reference.status_code, 404)
+
+            main.app.dependency_overrides[main.current_user] = self._current_user
+            received = self.client.get(
+                f"/api/messenger/threads/{thread_id}/messages",
+            )
+            self.assertEqual(received.status_code, 200, received.text)
+            self.assertEqual(received.json()[0]["body"], "Please call at the next safe break.")
+            self.assertEqual(received.json()[0]["submission_id"], submission_id)
+            self.assertEqual(
+                self.client.post(
+                    "/api/messenger/direct",
+                    json={
+                        "project_id": project_id,
+                        "enumerator_id": self.user_id,
+                    },
+                ).status_code,
+                403,
+            )
+            unauthorized_reference = self.client.post(
+                f"/api/messenger/threads/{thread_id}/messages",
+                json={
+                    "client_id": f"enum-ref-{uuid.uuid4().hex}",
+                    "body": "Enumerator cannot create QC references.",
+                    "submission_id": submission_id,
+                },
+            )
+            self.assertEqual(unauthorized_reference.status_code, 403)
+
+            self.client.post(f"/api/messenger/threads/{thread_id}/read")
+            main.app.dependency_overrides[main.current_user] = self._current_reviewer
+            reviewed = self.client.get(
+                f"/api/messenger/threads/{thread_id}/messages",
+            )
+            self.assertEqual(reviewed.status_code, 200, reviewed.text)
+            self.assertEqual(
+                [receipt["user_id"] for receipt in reviewed.json()[0]["read_receipts"]],
+                [self.user_id],
+            )
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 

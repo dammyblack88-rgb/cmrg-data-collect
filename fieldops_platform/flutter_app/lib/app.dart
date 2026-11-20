@@ -7,6 +7,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:record/record.dart';
 
@@ -17,7 +18,9 @@ import 'data/audio_capture.dart';
 import 'data/interview_draft_store.dart';
 import 'data/interview_timing.dart';
 import 'data/identity_capture_outbox.dart';
+import 'data/field_messenger_store.dart';
 import 'data/location_tracking.dart';
+import 'field_messenger_screen.dart';
 import 'data/models.dart';
 import 'data/offline_media_outbox.dart';
 import 'data/offline_collection_store.dart';
@@ -40,6 +43,9 @@ class CmrgDataCollectApp extends StatefulWidget {
     this.mediaOutbox,
     this.identityCaptureOutbox,
     this.locationHistoryStore,
+    this.ensureOfflineKey,
+    this.readOfflineKey,
+    this.fieldMessengerStore,
   });
 
   final CmrgApi api;
@@ -49,6 +55,9 @@ class CmrgDataCollectApp extends StatefulWidget {
   final OfflineMediaOutboxStore? mediaOutbox;
   final IdentityCaptureOutboxStore? identityCaptureOutbox;
   final LocationHistoryStore? locationHistoryStore;
+  final Future<String> Function(int userId)? ensureOfflineKey;
+  final Future<String?> Function(int userId)? readOfflineKey;
+  final FieldMessengerStore? fieldMessengerStore;
 
   @override
   State<CmrgDataCollectApp> createState() => _CmrgDataCollectAppState();
@@ -140,6 +149,9 @@ class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
               mediaOutbox: widget.mediaOutbox,
               identityCaptureOutbox: widget.identityCaptureOutbox,
               locationHistoryStore: widget.locationHistoryStore,
+              ensureOfflineKey: widget.ensureOfflineKey,
+              readOfflineKey: widget.readOfflineKey,
+              fieldMessengerStore: widget.fieldMessengerStore,
             ),
     );
   }
@@ -690,6 +702,9 @@ class AssignmentsScreen extends StatefulWidget {
     this.mediaOutbox,
     this.identityCaptureOutbox,
     this.locationHistoryStore,
+    this.ensureOfflineKey,
+    this.readOfflineKey,
+    this.fieldMessengerStore,
   });
 
   final CmrgApi api;
@@ -701,6 +716,9 @@ class AssignmentsScreen extends StatefulWidget {
   final OfflineMediaOutboxStore? mediaOutbox;
   final IdentityCaptureOutboxStore? identityCaptureOutbox;
   final LocationHistoryStore? locationHistoryStore;
+  final Future<String> Function(int userId)? ensureOfflineKey;
+  final Future<String?> Function(int userId)? readOfflineKey;
+  final FieldMessengerStore? fieldMessengerStore;
 
   @override
   State<AssignmentsScreen> createState() => _AssignmentsScreenState();
@@ -710,6 +728,8 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
     with WidgetsBindingObserver {
   final IdentityCaptureOutboxStore _sessionIdentityOutbox =
       MemoryIdentityCaptureOutboxStore();
+  final FieldMessengerStore _sessionMessengerStore =
+      MemoryFieldMessengerStore();
   List<Assignment> _assignments = const [];
   String? _error;
   String? _outboxError;
@@ -718,6 +738,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
   bool _loggingOut = false;
   bool _usingOfflineSnapshot = false;
   bool _syncingOutbox = false;
+  int _selectedTab = 0;
   int _pendingSubmissionCount = 0;
   int _needsAttentionCount = 0;
   List<QueuedSubmission> _attentionSubmissions = const [];
@@ -772,7 +793,70 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
         },
       );
     }
+    unawaited(_ensureOfflineKey());
     _loadAssignments();
+  }
+
+  Future<void> _ensureOfflineKey() async {
+    final ensureKey = widget.ensureOfflineKey;
+    if (ensureKey == null) return;
+    try {
+      await ensureKey(widget.user.id);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Offline encryption setup failed: $error');
+      }
+    }
+  }
+
+  Future<void> _showOfflineKey() async {
+    final readKey = widget.readOfflineKey;
+    if (readKey == null) {
+      _showMessage(
+        'Secure offline-key storage is unavailable on this platform.',
+        isError: true,
+      );
+      return;
+    }
+    try {
+      await widget.ensureOfflineKey?.call(widget.user.id);
+      final key = await readKey(widget.user.id);
+      if (key == null) {
+        _showMessage(
+          'No offline key is saved for this account on this device.',
+          isError: true,
+        );
+        return;
+      }
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Offline data recovery key'),
+          content: SelectableText(key),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: key));
+                if (!dialogContext.mounted) return;
+                Navigator.of(dialogContext).pop();
+                if (!mounted) return;
+                _showMessage('Offline key copied. Keep it private.');
+              },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy key'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted)
+        _showMessage('Could not read the offline key: $error', isError: true);
+    }
   }
 
   @override
@@ -1008,6 +1092,12 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       appBar: AppBar(
         title: const Text('CMRG Data Collect'),
         actions: [
+          if (widget.readOfflineKey != null)
+            IconButton(
+              tooltip: 'View / Copy My Offline Key',
+              onPressed: _showOfflineKey,
+              icon: const Icon(Icons.key),
+            ),
           if (_submissionSyncService != null)
             IconButton(
               tooltip: 'Sync queued submissions',
@@ -1066,180 +1156,427 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
           const SizedBox(width: 8),
         ],
       ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+      bottomNavigationBar: widget.user.role == 'enumerator'
+          ? NavigationBar(
+              selectedIndex: _selectedTab,
+              onDestinationSelected: (index) {
+                setState(() => _selectedTab = index);
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.assignment_outlined),
+                  selectedIcon: Icon(Icons.assignment),
+                  label: 'Field work',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline),
+                  selectedIcon: Icon(Icons.chat_bubble),
+                  label: 'Messages',
+                ),
+              ],
+            )
+          : null,
+      body: widget.user.role == 'enumerator' && _selectedTab == 1
+          ? FieldMessengerScreen(
+              api: widget.api,
+              user: widget.user,
+              store: widget.fieldMessengerStore ?? _sessionMessengerStore,
+            )
+          : SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 900),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        _canManage ? 'Field assignments' : 'My assignments',
-                        style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _canManage
+                                  ? 'Field assignments'
+                                  : 'My assignments',
+                              style: Theme.of(context).textTheme.headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${widget.user.name} · ${widget.user.role.replaceAll('_', ' ')} · ${widget.user.organizationName}',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${widget.user.name} · ${widget.user.role.replaceAll('_', ' ')} · ${widget.user.organizationName}',
-                        style: Theme.of(context).textTheme.bodyMedium,
+                      if (widget.user.role == 'enumerator')
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: FieldTelemetryHeader(
+                            gpsStatus: 'GPS captured on interview',
+                            gpsAccuracy: null,
+                            gpsLocked: false,
+                            gpsAcquiring: false,
+                            vaultReady:
+                                widget.offlineCollectionStore != null &&
+                                widget.ensureOfflineKey != null,
+                            syncConfigured: _submissionSyncService != null,
+                            syncing: _syncingOutbox,
+                            pendingCount: _pendingSubmissionCount,
+                          ),
+                        ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 8,
+                          ),
+                          child: _MessageBox(message: _error!, isError: true),
+                        ),
+                      if (_usingOfflineSnapshot)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 8,
+                          ),
+                          child: _MessageBox(
+                            message: 'Offline: showing the last saved assignment list. Recent server changes may not be included.',
+                            isError: false,
+                          ),
+                        ),
+                      if (_submissionSyncService != null &&
+                          (_pendingSubmissionCount > 0 ||
+                              _needsAttentionCount > 0 ||
+                              _syncingOutbox ||
+                              _outboxStatus != null ||
+                              _outboxError != null))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 8,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _MessageBox(
+                                message:
+                                    _outboxError ??
+                                    _outboxStatus ??
+                                    '$_pendingSubmissionCount submission(s) waiting to sync. '
+                                        '$_needsAttentionCount need supervisor review.',
+                                isError:
+                                    _outboxError != null ||
+                                    _needsAttentionCount > 0,
+                              ),
+                              for (final submission in _attentionSubmissions)
+                                Card(
+                                  child: ListTile(
+                                    title: Text(
+                                      'Submission ${submission.instanceId}',
+                                    ),
+                                    subtitle: Text(
+                                      submission.lastError ?? 'The server requires this submission to be reviewed.',
+                                    ),
+                                    trailing: TextButton(
+                                      onPressed: _syncingOutbox
+                                          ? null
+                                          : () => _retryNeedsAttention(
+                                              submission,
+                                            ),
+                                      child: const Text('Retry unchanged'),
+                                    ),
+                                  ),
+                                ),
+                              if (_pendingSubmissionCount > 0)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: _syncingOutbox
+                                        ? null
+                                        : _syncOutbox,
+                                    icon: const Icon(Icons.sync),
+                                    label: Text(
+                                      _syncingOutbox ? 'Syncing…' : 'Sync now',
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (_loading)
+                        const Expanded(
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (_assignments.isEmpty)
+                        const Expanded(
+                          child: Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'No assignments are available for this account yet.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: RefreshIndicator(
+                            onRefresh: _loadAssignments,
+                            child: ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                              itemCount: _assignments.length,
+                              itemBuilder: (context, index) {
+                                final assignment = _assignments[index];
+                                return AssignmentCard(
+                                  key: ValueKey(assignment.id),
+                                  assignment: assignment,
+                                  canManage: _canManage,
+                                  onOpenQuestionnaire: () =>
+                                      _openQuestionnaire(assignment),
+                                  onCaptureIdentity:
+                                      widget.user.role == 'enumerator' &&
+                                          assignment.status == 'active'
+                                      ? () => _openIdentityVerification(
+                                          assignment,
+                                        )
+                                      : null,
+                                  onSaveInstructions: (value) => _mutate(
+                                    () => widget.api.updateAssignment(
+                                      assignment.id,
+                                      instructions: value,
+                                    ),
+                                    successMessage:
+                                        'Assignment instructions saved.',
+                                  ),
+                                  onAcknowledge: () => _mutate(
+                                    () => widget.api.acknowledgeInstructions(
+                                      assignment.id,
+                                    ),
+                                    successMessage:
+                                        'Instructions acknowledged.',
+                                  ),
+                                  onChangeStatus: (status) => _mutate(
+                                    () => widget.api.updateAssignment(
+                                      assignment.id,
+                                      status: status,
+                                    ),
+                                    successMessage:
+                                        'Assignment status updated.',
+                                  ),
+                                  onChangeTarget: (count) => _mutate(
+                                    () => widget.api.updateAssignment(
+                                      assignment.id,
+                                      targetCount: count,
+                                    ),
+                                    successMessage: 'Interview target updated.',
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
+                        child: Text(
+                          'Android stores assigned forms, drafts, GPS metadata, and queued submissions in an encrypted local database. Browser offline storage is not enabled. Continuous GPS tracking and advanced questionnaire logic remain incomplete.',
+                          style: TextStyle(color: Colors.black54, fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    child: _MessageBox(message: _error!, isError: true),
-                  ),
-                if (_usingOfflineSnapshot)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    child: _MessageBox(
-                      message: 'Offline: showing the last saved assignment list. Recent server changes may not be included.',
-                      isError: false,
-                    ),
-                  ),
-                if (_submissionSyncService != null &&
-                    (_pendingSubmissionCount > 0 ||
-                        _needsAttentionCount > 0 ||
-                        _syncingOutbox ||
-                        _outboxStatus != null ||
-                        _outboxError != null))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _MessageBox(
-                          message:
-                              _outboxError ??
-                              _outboxStatus ??
-                              '$_pendingSubmissionCount submission(s) waiting to sync. '
-                                  '$_needsAttentionCount need supervisor review.',
-                          isError:
-                              _outboxError != null || _needsAttentionCount > 0,
-                        ),
-                        for (final submission in _attentionSubmissions)
-                          Card(
-                            child: ListTile(
-                              title: Text(
-                                'Submission ${submission.instanceId}',
-                              ),
-                              subtitle: Text(
-                                submission.lastError ?? 'The server requires this submission to be reviewed.',
-                              ),
-                              trailing: TextButton(
-                                onPressed: _syncingOutbox
-                                    ? null
-                                    : () => _retryNeedsAttention(submission),
-                                child: const Text('Retry unchanged'),
-                              ),
-                            ),
-                          ),
-                        if (_pendingSubmissionCount > 0)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              onPressed: _syncingOutbox ? null : _syncOutbox,
-                              icon: const Icon(Icons.sync),
-                              label: Text(
-                                _syncingOutbox ? 'Syncing…' : 'Sync now',
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (_loading)
-                  const Expanded(
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (_assignments.isEmpty)
-                  const Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'No assignments are available for this account yet.',
-                          textAlign: TextAlign.center,
-                        ),
+              ),
+            ),
+    );
+  }
+}
+
+class FieldTelemetryHeader extends StatelessWidget {
+  const FieldTelemetryHeader({
+    super.key,
+    required this.gpsStatus,
+    required this.gpsAccuracy,
+    required this.gpsLocked,
+    required this.gpsAcquiring,
+    required this.vaultReady,
+    required this.syncConfigured,
+    required this.syncing,
+    required this.pendingCount,
+  });
+
+  final String gpsStatus;
+  final double? gpsAccuracy;
+  final bool gpsLocked;
+  final bool gpsAcquiring;
+  final bool vaultReady;
+  final bool syncConfigured;
+  final bool syncing;
+  final int pendingCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final gpsColor = gpsLocked
+        ? const Color(0xFF12845C)
+        : const Color(0xFF137C9A);
+    final syncLabel = !syncConfigured
+        ? 'Sync unavailable'
+        : syncing
+        ? 'Sync in progress'
+        : pendingCount > 0
+        ? '$pendingCount queued'
+        : 'All caught up';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F9FC),
+        border: Border.all(color: const Color(0xFFC8E7EF)),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x10137C9A),
+            blurRadius: 16,
+            offset: Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox.square(
+                dimension: 38,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (gpsAcquiring)
+                      const CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF18AFC1),
                       ),
+                    Icon(
+                      gpsLocked ? Icons.gps_fixed : Icons.gps_not_fixed,
+                      color: gpsColor,
+                      size: 20,
                     ),
-                  )
-                else
-                  Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: _loadAssignments,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                        itemCount: _assignments.length,
-                        itemBuilder: (context, index) {
-                          final assignment = _assignments[index];
-                          return AssignmentCard(
-                            key: ValueKey(assignment.id),
-                            assignment: assignment,
-                            canManage: _canManage,
-                            onOpenQuestionnaire: () =>
-                                _openQuestionnaire(assignment),
-                            onCaptureIdentity:
-                                widget.user.role == 'enumerator' &&
-                                    assignment.status == 'active'
-                                ? () => _openIdentityVerification(assignment)
-                                : null,
-                            onSaveInstructions: (value) => _mutate(
-                              () => widget.api.updateAssignment(
-                                assignment.id,
-                                instructions: value,
-                              ),
-                              successMessage: 'Assignment instructions saved.',
-                            ),
-                            onAcknowledge: () => _mutate(
-                              () => widget.api.acknowledgeInstructions(
-                                assignment.id,
-                              ),
-                              successMessage: 'Instructions acknowledged.',
-                            ),
-                            onChangeStatus: (status) => _mutate(
-                              () => widget.api.updateAssignment(
-                                assignment.id,
-                                status: status,
-                              ),
-                              successMessage: 'Assignment status updated.',
-                            ),
-                            onChangeTarget: (count) => _mutate(
-                              () => widget.api.updateAssignment(
-                                assignment.id,
-                                targetCount: count,
-                              ),
-                              successMessage: 'Interview target updated.',
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
-                  child: Text(
-                    'Android stores assigned forms, drafts, GPS metadata, and queued submissions in an encrypted local database. Browser offline storage is not enabled. Continuous GPS tracking and advanced questionnaire logic remain incomplete.',
-                    style: TextStyle(color: Colors.black54, fontSize: 12),
-                  ),
+                  ],
                 ),
-              ],
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'FIELD TELEMETRY',
+                      style: TextStyle(
+                        color: Color(0xFF58758A),
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: Text(
+                        gpsAccuracy != null
+                            ? '$gpsStatus · ±${gpsAccuracy!.toStringAsFixed(0)} m'
+                            : gpsStatus,
+                        key: ValueKey('$gpsStatus-$gpsAccuracy'),
+                        style: TextStyle(
+                          color: gpsColor,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _TelemetryStatusBadge(
+                icon: vaultReady ? Icons.shield_outlined : Icons.shield,
+                label: vaultReady ? 'VAULT SECURED' : 'VAULT UNAVAILABLE',
+                color: vaultReady
+                    ? const Color(0xFF16845D)
+                    : const Color(0xFF9B5E20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _TelemetryStatusBadge(
+                icon: gpsLocked ? Icons.gps_fixed : Icons.gps_not_fixed,
+                label: gpsAccuracy == null
+                    ? gpsStatus
+                    : 'GPS ±${gpsAccuracy!.toStringAsFixed(0)} m',
+                color: gpsColor,
+              ),
+              _TelemetryStatusBadge(
+                icon: syncing ? Icons.sync : Icons.cloud_done_outlined,
+                label: syncLabel,
+                color: !syncConfigured
+                    ? const Color(0xFF6D7F8F)
+                    : syncing || pendingCount > 0
+                    ? const Color(0xFFB36B16)
+                    : const Color(0xFF16845D),
+              ),
+            ],
+          ),
+          if (syncing)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: LinearProgressIndicator(
+                minHeight: 3,
+                color: Color(0xFF16AFC2),
+                backgroundColor: Color(0xFFD8EAF0),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TelemetryStatusBadge extends StatelessWidget {
+  const _TelemetryStatusBadge({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(20),
+        border: Border.all(color: color.withAlpha(71)),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -4497,6 +4834,7 @@ class _QuestionnairePreviewScreenState extends State<QuestionnairePreviewScreen>
         'captured_at': position.timestamp.toUtc().toIso8601String(),
       };
       state.didChange(answer);
+      setState(() => _capturedPosition = position);
       _answerChanged(name, answer, path, schema);
     } catch (error) {
       if (mounted) setState(() => _error = 'Could not capture GPS: $error');
@@ -6150,6 +6488,21 @@ class _QuestionnairePreviewScreenState extends State<QuestionnairePreviewScreen>
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  FieldTelemetryHeader(
+                    gpsStatus: _capturingLocation
+                        ? 'Acquiring GPS position'
+                        : _capturedPosition != null
+                        ? 'GPS lock acquired'
+                        : 'GPS not captured',
+                    gpsAccuracy: _capturedPosition?.accuracy,
+                    gpsLocked: _capturedPosition != null,
+                    gpsAcquiring: _capturingLocation,
+                    vaultReady: hasSecureDraftStorage,
+                    syncConfigured: widget.submissionOutbox != null,
+                    syncing: _submitting,
+                    pendingCount: _submissionQueued ? 1 : 0,
+                  ),
+                  const SizedBox(height: 14),
                   Text(
                     questionnaire.title,
                     style: Theme.of(context).textTheme.headlineSmall,

@@ -8,6 +8,7 @@ import {
   unlockOfflineEncryption,
   writeOfflineJson,
 } from '../src/offlineCrypto.js';
+import { createOfflinePassphraseVault } from '../src/offlineKeyVault.js';
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
@@ -73,4 +74,50 @@ test('unreadable legacy offline data is not overwritten during migration', async
     /unreadable/,
   );
   assert.equal(storage.getItem('cmrg:records:bad'), '{not json');
+});
+
+test('automatically generated passphrases are protected and scoped per account', async () => {
+  const records = new Map();
+  const vault = createOfflinePassphraseVault({
+    async readRecord(scope) { return records.get(scope) || null; },
+    async addRecord(scope, record) {
+      if (records.has(scope)) {
+        const error = new Error('Already exists');
+        error.name = 'ConstraintError';
+        throw error;
+      }
+      records.set(scope, record);
+    },
+  });
+
+  const passphrase = await vault.getOrCreate('3:12');
+
+  assert.equal(passphrase.length, 24);
+  assert.match(passphrase, /^[A-Za-z0-9_-]{24}$/);
+  assert.equal(records.get('3:12').key.extractable, false);
+  assert.notEqual(new TextDecoder().decode(records.get('3:12').ciphertext), passphrase);
+  assert.equal(await vault.read('3:12'), passphrase);
+  assert.equal(await vault.read('3:13'), null);
+});
+
+test('secure key storage does not overwrite a different saved offline key', async () => {
+  const records = new Map();
+  const vault = createOfflinePassphraseVault({
+    async readRecord(scope) { return records.get(scope) || null; },
+    async addRecord(scope, record) {
+      if (records.has(scope)) {
+        const error = new Error('Already exists');
+        error.name = 'ConstraintError';
+        throw error;
+      }
+      records.set(scope, record);
+    },
+  });
+  const saved = await vault.getOrCreate('3:12');
+
+  await assert.rejects(
+    vault.save('3:12', 'a different valid passphrase'),
+    /different offline key is already saved/,
+  );
+  assert.equal(await vault.read('3:12'), saved);
 });

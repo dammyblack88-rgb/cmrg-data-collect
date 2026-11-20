@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Boolean, DateTime, Float, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
+from sqlalchemy import String, Integer, Boolean, DateTime, Float, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
@@ -403,3 +403,81 @@ class Assignment(Base):
     instructions_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     instructions_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class MessengerThread(Base):
+    __tablename__ = "messenger_threads"
+    __table_args__ = (
+        Index(
+            "uq_messenger_project_channel",
+            "organization_id", "project_id",
+            unique=True,
+            sqlite_where=text("kind = 'project_broadcast'"),
+            postgresql_where=text("kind = 'project_broadcast'"),
+        ),
+        Index(
+            "uq_messenger_direct_thread",
+            "organization_id", "project_id", "direct_key",
+            unique=True,
+            sqlite_where=text("kind = 'support_direct'"),
+            postgresql_where=text("kind = 'support_direct'"),
+        ),
+        Index("ix_messenger_threads_org_updated", "organization_id", "updated_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    direct_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+class MessengerThreadMember(Base):
+    __tablename__ = "messenger_thread_members"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "user_id", name="uq_messenger_thread_member"),
+        Index("ix_messenger_thread_members_user", "user_id", "thread_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("messenger_threads.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class MessengerMessage(Base):
+    __tablename__ = "messenger_messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "thread_id", "sender_id", "client_id",
+            name="uq_messenger_message_client_id",
+        ),
+        Index("ix_messenger_messages_thread_created", "thread_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey("messenger_threads.id"), index=True)
+    sender_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    client_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    body: Mapped[str] = mapped_column(String(4000), default="", server_default="")
+    photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    photo_mime: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    submission_id: Mapped[int | None] = mapped_column(
+        ForeignKey("submissions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class MessengerMessageRead(Base):
+    __tablename__ = "messenger_message_reads"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_messenger_message_read"),
+        Index("ix_messenger_message_reads_user_message", "user_id", "message_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messenger_messages.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,4 +1,4 @@
-import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging
+import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid
 from datetime import datetime, timezone, timedelta, date
 from urllib.parse import quote, urlsplit
 import smtplib
@@ -12,8 +12,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .config import settings, validate_email_settings, validate_odk_central_url, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .security import hash_password, verify_password, make_token, current_user, require_admin
@@ -1316,6 +1316,681 @@ def _project_data_access(project: Project, user: User, db: Session) -> bool:
         return True
     return _project_member_access(project, user, db)
 
+_MESSENGER_STAFF_ROLES = {
+    "supervisor", "research_manager", "situation_room_officer",
+    "org_admin", "platform_admin", "super_admin",
+}
+_MESSENGER_MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+
+def _messenger_project_access(project: Project, user: User, db: Session) -> bool:
+    if user.organization_id != project.organization_id:
+        return False
+    if user.role == "enumerator":
+        return db.query(Assignment.id).filter_by(
+            organization_id=user.organization_id,
+            project_id=project.id,
+            enumerator_id=user.id,
+        ).first() is not None
+    return _project_data_access(project, user, db)
+
+
+def _messenger_thread_access(thread: MessengerThread, user: User, db: Session) -> bool:
+    if thread.organization_id != user.organization_id:
+        return False
+    project = db.query(Project).filter_by(
+        id=thread.project_id,
+        organization_id=thread.organization_id,
+    ).first()
+    if project is None or not _messenger_project_access(project, user, db):
+        return False
+    if thread.kind == "project_broadcast":
+        return True
+    if thread.kind != "support_direct":
+        return False
+    return db.query(MessengerThreadMember.id).filter_by(
+        thread_id=thread.id,
+        user_id=user.id,
+    ).first() is not None
+
+
+def _messenger_add_member(db: Session, thread_id: int, user_id: int):
+    existing = db.query(MessengerThreadMember.id).filter_by(
+        thread_id=thread_id,
+        user_id=user_id,
+    ).first()
+    if not existing:
+        db.add(MessengerThreadMember(thread_id=thread_id, user_id=user_id))
+
+
+def _messenger_get_project_channel(
+    project: Project,
+    user: User,
+    db: Session,
+) -> MessengerThread:
+    thread = db.query(MessengerThread).filter_by(
+        organization_id=project.organization_id,
+        project_id=project.id,
+        kind="project_broadcast",
+    ).first()
+    if thread is None:
+        thread = MessengerThread(
+            organization_id=project.organization_id,
+            project_id=project.id,
+            kind="project_broadcast",
+            title=project.name[:160],
+            created_by=user.id,
+        )
+        db.add(thread)
+        db.flush()
+    _messenger_add_member(db, thread.id, user.id)
+    db.commit()
+    return thread
+
+
+def _messenger_message_data(
+    message: MessengerMessage,
+    sender_name: str,
+    receipts: list[dict],
+    read_count: int | None = None,
+) -> dict:
+    return {
+        "id": message.id,
+        "thread_id": message.thread_id,
+        "sender_id": message.sender_id,
+        "sender_name": sender_name,
+        "client_id": message.client_id,
+        "body": message.body,
+        "photo_url": (
+            f"/api/messenger/messages/{message.id}/photo"
+            if message.photo_path else None
+        ),
+        "photo_mime": message.photo_mime,
+        "latitude": message.latitude,
+        "longitude": message.longitude,
+        "submission_id": message.submission_id,
+        "created_at": message.created_at.isoformat(),
+        "read_receipts": receipts,
+        "read_count": read_count if read_count is not None else len(receipts),
+    }
+
+
+def _messenger_message_data_for_db(
+    message: MessengerMessage,
+    db: Session,
+) -> dict:
+    sender = db.get(User, message.sender_id)
+    receipt_query = db.query(MessengerMessageRead, User).join(
+        User,
+        User.id == MessengerMessageRead.user_id,
+    ).filter(
+        MessengerMessageRead.message_id == message.id,
+    )
+    read_count = receipt_query.count()
+    receipts = receipt_query.order_by(
+        MessengerMessageRead.read_at.asc(),
+    ).limit(50).all()
+    return _messenger_message_data(
+        message,
+        sender.full_name if sender else "Former user",
+        [
+            {"user_id": receipt.user_id, "name": user.full_name, "read_at": receipt.read_at.isoformat()}
+            for receipt, user in receipts
+        ],
+        read_count,
+    )
+
+
+def _messenger_message_list_data(
+    messages: list[MessengerMessage],
+    db: Session,
+) -> list[dict]:
+    if not messages:
+        return []
+    message_ids = [message.id for message in messages]
+    sender_ids = {message.sender_id for message in messages}
+    sender_names = dict(
+        db.query(User.id, User.full_name).filter(User.id.in_(sender_ids)).all(),
+    )
+    receipt_window = db.query(
+        MessengerMessageRead.message_id.label("message_id"),
+        MessengerMessageRead.user_id.label("user_id"),
+        MessengerMessageRead.read_at.label("read_at"),
+        func.row_number().over(
+            partition_by=MessengerMessageRead.message_id,
+            order_by=MessengerMessageRead.read_at.asc(),
+        ).label("position"),
+        func.count().over(
+            partition_by=MessengerMessageRead.message_id,
+        ).label("total"),
+    ).filter(
+        MessengerMessageRead.message_id.in_(message_ids),
+    ).subquery()
+    receipts_by_message: dict[int, list[dict]] = {}
+    receipt_counts: dict[int, int] = {}
+    for message_id, user_id, read_at, total, name in db.query(
+        receipt_window.c.message_id,
+        receipt_window.c.user_id,
+        receipt_window.c.read_at,
+        receipt_window.c.total,
+        User.full_name,
+    ).join(
+        User,
+        User.id == receipt_window.c.user_id,
+    ).filter(
+        receipt_window.c.position <= 50,
+    ).order_by(
+        receipt_window.c.message_id,
+        receipt_window.c.read_at.asc(),
+    ).all():
+        receipt_counts[message_id] = total
+        receipts_by_message.setdefault(message_id, []).append({
+            "user_id": user_id,
+            "name": name,
+            "read_at": read_at.isoformat(),
+        })
+    return [
+        _messenger_message_data(
+            message,
+            sender_names.get(message.sender_id, "Former user"),
+            receipts_by_message.get(message.id, []),
+            receipt_counts.get(message.id, 0),
+        )
+        for message in messages
+    ]
+
+
+def _messenger_thread_data(
+    thread: MessengerThread,
+    user: User,
+    db: Session,
+) -> dict:
+    project = db.get(Project, thread.project_id)
+    member = db.query(MessengerThreadMember).filter_by(
+        thread_id=thread.id,
+        user_id=user.id,
+    ).first()
+    latest = db.query(MessengerMessage).filter_by(
+        thread_id=thread.id,
+    ).order_by(MessengerMessage.id.desc()).first()
+    unread_query = db.query(func.count(MessengerMessage.id)).filter(
+        MessengerMessage.thread_id == thread.id,
+        MessengerMessage.sender_id != user.id,
+    )
+    if member and member.last_read_at:
+        unread_query = unread_query.filter(MessengerMessage.created_at > member.last_read_at)
+    names = db.query(User.id, User.full_name).join(
+        MessengerThreadMember,
+        MessengerThreadMember.user_id == User.id,
+    ).filter(
+        MessengerThreadMember.thread_id == thread.id,
+        User.active.is_(True),
+    ).all()
+    label = thread.title
+    if thread.kind == "support_direct":
+        other_names = [name for member_id, name in names if member_id != user.id]
+        label = other_names[0] if other_names else "Field support"
+    return {
+        "id": thread.id,
+        "kind": thread.kind,
+        "project_id": thread.project_id,
+        "project_name": project.name if project else "Project",
+        "title": label,
+        "member_names": [name for member_id, name in names if member_id != user.id],
+        "unread_count": unread_query.scalar() or 0,
+        "last_message": (
+            _messenger_message_data_for_db(latest, db) if latest else None
+        ),
+        "updated_at": thread.updated_at.isoformat(),
+    }
+
+
+def _messenger_thread_list_data(
+    threads: list[MessengerThread],
+    user: User,
+    db: Session,
+) -> list[dict]:
+    if not threads:
+        return []
+    thread_ids = [thread.id for thread in threads]
+    project_ids = {thread.project_id for thread in threads}
+    project_names = dict(
+        db.query(Project.id, Project.name).filter(Project.id.in_(project_ids)).all(),
+    )
+    member_names: dict[int, list[str]] = {}
+    direct_thread_ids = [
+        thread.id for thread in threads if thread.kind == "support_direct"
+    ]
+    for thread_id, name in db.query(
+        MessengerThreadMember.thread_id,
+        User.full_name,
+    ).join(
+        User,
+        User.id == MessengerThreadMember.user_id,
+    ).filter(
+        MessengerThreadMember.thread_id.in_(direct_thread_ids),
+        MessengerThreadMember.user_id != user.id,
+        User.active.is_(True),
+    ).order_by(User.full_name).all():
+        member_names.setdefault(thread_id, []).append(name)
+
+    latest_messages: dict[int, dict] = {}
+    for message, sender_name in db.query(
+        MessengerMessage,
+        User.full_name,
+    ).join(
+        User,
+        User.id == MessengerMessage.sender_id,
+    ).filter(
+        MessengerMessage.thread_id.in_(thread_ids),
+    ).order_by(MessengerMessage.id.desc()).all():
+        if message.thread_id not in latest_messages:
+            latest_messages[message.thread_id] = {
+                "id": message.id,
+                "thread_id": message.thread_id,
+                "sender_id": message.sender_id,
+                "sender_name": sender_name,
+                "client_id": message.client_id,
+                "body": message.body,
+                "photo_url": (
+                    f"/api/messenger/messages/{message.id}/photo"
+                    if message.photo_path else None
+                ),
+                "photo_mime": message.photo_mime,
+                "latitude": message.latitude,
+                "longitude": message.longitude,
+                "created_at": message.created_at.isoformat(),
+                "read_receipts": [],
+            }
+
+    unread_counts = dict(db.query(
+        MessengerMessage.thread_id,
+        func.count(MessengerMessage.id),
+    ).outerjoin(
+        MessengerThreadMember,
+        and_(
+            MessengerThreadMember.thread_id == MessengerMessage.thread_id,
+            MessengerThreadMember.user_id == user.id,
+        ),
+    ).filter(
+        MessengerMessage.thread_id.in_(thread_ids),
+        MessengerMessage.sender_id != user.id,
+        or_(
+            MessengerThreadMember.last_read_at.is_(None),
+            MessengerMessage.created_at > MessengerThreadMember.last_read_at,
+        ),
+    ).group_by(MessengerMessage.thread_id).all())
+
+    results = []
+    for thread in threads:
+        names = member_names.get(thread.id, [])
+        title = thread.title
+        if thread.kind == "support_direct":
+            title = names[0] if names else "Field support"
+        results.append({
+            "id": thread.id,
+            "kind": thread.kind,
+            "project_id": thread.project_id,
+            "project_name": project_names.get(thread.project_id, "Project"),
+            "title": title,
+            "member_names": names,
+            "unread_count": unread_counts.get(thread.id, 0),
+            "last_message": latest_messages.get(thread.id),
+            "updated_at": thread.updated_at.isoformat(),
+        })
+    return results
+
+
+def _messenger_get_thread(
+    thread_id: int,
+    user: User,
+    db: Session,
+) -> MessengerThread:
+    thread = db.query(MessengerThread).filter_by(
+        id=thread_id,
+        organization_id=user.organization_id,
+    ).first()
+    if thread is None or not _messenger_thread_access(thread, user, db):
+        raise HTTPException(404, "Message thread not found")
+    return thread
+
+
+@app.get("/api/messenger/threads")
+def messenger_threads(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    memberships = db.query(MessengerThreadMember.thread_id).filter_by(user_id=user.id)
+    query = db.query(MessengerThread).filter(
+        MessengerThread.organization_id == user.organization_id,
+    )
+    if user.role == "enumerator":
+        project_ids = db.query(Assignment.project_id).filter(
+            Assignment.organization_id == user.organization_id,
+            Assignment.enumerator_id == user.id,
+        ).distinct()
+    elif user.role == "supervisor":
+        project_ids = _supervisor_project_ids(user, db)
+    elif user.role in _MESSENGER_STAFF_ROLES:
+        project_ids = db.query(Project.id).filter(
+            Project.organization_id == user.organization_id,
+        )
+    else:
+        project_ids = db.query(Project.id).filter(Project.id == -1)
+    threads = query.filter(
+        or_(
+            MessengerThread.id.in_(memberships),
+            and_(
+                MessengerThread.kind == "project_broadcast",
+                MessengerThread.project_id.in_(project_ids),
+            ),
+        ),
+    ).order_by(MessengerThread.updated_at.desc()).limit(200).all()
+    threads = [
+        thread for thread in threads
+        if _messenger_thread_access(thread, user, db)
+    ]
+    for thread in threads:
+        if thread.kind == "project_broadcast":
+            project = db.get(Project, thread.project_id)
+            if project and _messenger_project_access(project, user, db):
+                _messenger_add_member(db, thread.id, user.id)
+    db.commit()
+    return _messenger_thread_list_data(threads, user, db)
+
+
+@app.post("/api/messenger/projects/{project_id}/broadcast")
+def messenger_project_broadcast(
+    project_id: int,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    project = db.query(Project).filter_by(
+        id=project_id,
+        organization_id=user.organization_id,
+    ).first()
+    if project is None or not _messenger_project_access(project, user, db):
+        raise HTTPException(404, "Project not found")
+    thread = _messenger_get_project_channel(project, user, db)
+    return _messenger_thread_data(thread, user, db)
+
+
+@app.post("/api/messenger/direct")
+def messenger_direct(
+    payload: MessengerDirectThreadIn,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    enumerator = db.query(User).filter_by(
+        id=payload.enumerator_id,
+        organization_id=user.organization_id,
+        role="enumerator",
+        active=True,
+    ).first()
+    project_query = db.query(Project).join(
+        Assignment,
+        Assignment.project_id == Project.id,
+    ).filter(
+        Project.organization_id == user.organization_id,
+        Assignment.organization_id == user.organization_id,
+        Assignment.enumerator_id == payload.enumerator_id,
+        Assignment.status.in_(("active", "paused")),
+    )
+    if payload.project_id is not None:
+        project_query = project_query.filter(Project.id == payload.project_id)
+    if user.role == "supervisor":
+        project_query = project_query.join(
+            ProjectMembership,
+            ProjectMembership.project_id == Project.id,
+        ).filter(
+            ProjectMembership.organization_id == user.organization_id,
+            ProjectMembership.user_id == user.id,
+        )
+    project = project_query.order_by(Project.name, Project.id).first()
+    if project is None or not _messenger_project_access(project, user, db):
+        raise HTTPException(404, "Project not found")
+    if enumerator is None:
+        raise HTTPException(404, "Assigned enumerator not found")
+    direct_key = f"{min(user.id, enumerator.id)}:{max(user.id, enumerator.id)}"
+    thread_query = db.query(MessengerThread).filter_by(
+        organization_id=user.organization_id,
+        project_id=project.id,
+        kind="support_direct",
+        direct_key=direct_key,
+    )
+    thread = thread_query.first()
+    if thread is None:
+        thread = MessengerThread(
+            organization_id=user.organization_id,
+            project_id=project.id,
+            kind="support_direct",
+            direct_key=direct_key,
+            title=enumerator.full_name[:160],
+            created_by=user.id,
+        )
+        try:
+            db.add(thread)
+            db.flush()
+            _messenger_add_member(db, thread.id, user.id)
+            _messenger_add_member(db, thread.id, enumerator.id)
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            thread = thread_query.first()
+            if thread is None:
+                raise
+    return _messenger_thread_data(thread, user, db)
+
+
+@app.get("/api/messenger/threads/{thread_id}/messages")
+def messenger_messages(
+    thread_id: int,
+    after_id: int | None = None,
+    limit: int = 100,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    thread = _messenger_get_thread(thread_id, user, db)
+    query = db.query(MessengerMessage).filter_by(thread_id=thread.id)
+    if after_id is not None:
+        query = query.filter(MessengerMessage.id > after_id)
+    messages = query.order_by(MessengerMessage.id.desc()).limit(
+        max(1, min(limit, 100)),
+    ).all()
+    messages.reverse()
+    return _messenger_message_list_data(messages, db)
+
+
+@app.post("/api/messenger/threads/{thread_id}/messages", status_code=201)
+async def messenger_send_message(
+    thread_id: int,
+    payload: MessengerMessageIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    thread = _messenger_get_thread(thread_id, user, db)
+    existing = db.query(MessengerMessage).filter_by(
+        thread_id=thread.id,
+        sender_id=user.id,
+        client_id=payload.client_id,
+    ).first()
+    if existing:
+        return JSONResponse(
+            _messenger_message_data_for_db(existing, db),
+            status_code=200,
+        )
+
+    linked_submission = None
+    if payload.submission_id is not None:
+        if user.role not in (
+            "supervisor",
+            "research_manager",
+            "situation_room_officer",
+            "org_admin",
+            "platform_admin",
+            "super_admin",
+        ):
+            raise HTTPException(403, "Supervisor access required for QC submission references")
+        if thread.kind != "support_direct":
+            raise HTTPException(404, "Submission-linked messages require a direct support chat")
+        linked_submission = db.query(Submission).filter_by(
+            id=payload.submission_id,
+            organization_id=user.organization_id,
+        ).first()
+        if linked_submission is None:
+            raise HTTPException(404, "Submission not found")
+        assignment = (
+            db.get(Assignment, linked_submission.assignment_id)
+            if linked_submission.assignment_id else None
+        )
+        form = db.get(Form, linked_submission.form_id)
+        submission_project_id = (
+            assignment.project_id if assignment
+            else (form.project_id if form else None)
+        )
+        member_ids = set(db.query(MessengerThreadMember.user_id).filter_by(
+            thread_id=thread.id,
+        ).all())
+        member_ids = {row[0] for row in member_ids}
+        if (
+            submission_project_id != thread.project_id
+            or user.id not in member_ids
+            or linked_submission.enumerator_id not in member_ids
+            or linked_submission.enumerator_id == user.id
+        ):
+            raise HTTPException(404, "Submission is not part of this direct support chat")
+
+    photo_path = None
+    photo_bytes = None
+    photo_extension = None
+    if payload.photo_base64:
+        try:
+            photo_bytes = base64.b64decode(payload.photo_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(422, "Photo must be valid base64-encoded image data") from exc
+        if not photo_bytes or len(photo_bytes) > _MESSENGER_MAX_PHOTO_BYTES:
+            raise HTTPException(413, "Message photos must not exceed 2 MB")
+        signatures = {
+            "image/jpeg": (b"\xff\xd8\xff", ".jpg"),
+            "image/png": (b"\x89PNG\r\n\x1a\n", ".png"),
+            "image/webp": (b"RIFF", ".webp"),
+        }
+        signature, photo_extension = signatures[payload.photo_mime]
+        if not photo_bytes.startswith(signature) or (
+            payload.photo_mime == "image/webp" and photo_bytes[8:12] != b"WEBP"
+        ):
+            raise HTTPException(422, "Photo bytes do not match the declared image type")
+        photo_path = f"{uuid.uuid4().hex}{photo_extension}"
+    message = MessengerMessage(
+        organization_id=user.organization_id,
+        thread_id=thread.id,
+        sender_id=user.id,
+        client_id=payload.client_id,
+        body=payload.body.strip(),
+        photo_path=photo_path,
+        photo_mime=payload.photo_mime if photo_path else None,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        submission_id=linked_submission.id if linked_submission else None,
+    )
+    if photo_bytes:
+        folder = os.path.join(settings.upload_dir, str(user.organization_id), "messages")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, photo_path), "xb") as photo_file:
+            photo_file.write(photo_bytes)
+    db.add(message)
+    thread.updated_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        if photo_path:
+            try:
+                os.remove(os.path.join(settings.upload_dir, str(user.organization_id), "messages", photo_path))
+            except FileNotFoundError:
+                pass
+        raise
+    db.refresh(message)
+    response = _messenger_message_data_for_db(message, db)
+    await broadcast(
+        user.organization_id,
+        {"type": "messenger_message", "thread_id": thread.id, "message": response},
+    )
+    return response
+
+
+@app.post("/api/messenger/threads/{thread_id}/read")
+async def messenger_mark_read(
+    thread_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    thread = _messenger_get_thread(thread_id, user, db)
+    now = datetime.now(timezone.utc)
+    member = db.query(MessengerThreadMember).filter_by(
+        thread_id=thread.id,
+        user_id=user.id,
+    ).first()
+    if member is None:
+        member = MessengerThreadMember(thread_id=thread.id, user_id=user.id)
+        db.add(member)
+    member.last_read_at = now
+    messages = db.query(MessengerMessage).filter(
+        MessengerMessage.thread_id == thread.id,
+        MessengerMessage.sender_id != user.id,
+    ).order_by(MessengerMessage.id.desc()).limit(100).all()
+    for message in messages:
+        receipt = db.query(MessengerMessageRead.id).filter_by(
+            message_id=message.id,
+            user_id=user.id,
+        ).first()
+        if not receipt:
+            db.add(MessengerMessageRead(
+                message_id=message.id,
+                user_id=user.id,
+                read_at=now,
+            ))
+    db.commit()
+    message_ids = [message.id for message in messages]
+    await broadcast(
+        user.organization_id,
+        {
+            "type": "messenger_read",
+            "thread_id": thread.id,
+            "user_id": user.id,
+            "message_ids": message_ids,
+            "read_at": now.isoformat(),
+        },
+    )
+    return {"thread_id": thread.id, "read_at": now.isoformat(), "read_count": len(message_ids)}
+
+
+@app.get("/api/messenger/messages/{message_id}/photo")
+def messenger_message_photo(
+    message_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    message = db.query(MessengerMessage).filter_by(
+        id=message_id,
+        organization_id=user.organization_id,
+    ).first()
+    if message is None:
+        raise HTTPException(404, "Message photo not found")
+    _messenger_get_thread(message.thread_id, user, db)
+    if not message.photo_path or not message.photo_mime:
+        raise HTTPException(404, "Message photo not found")
+    if os.path.basename(message.photo_path) != message.photo_path:
+        raise HTTPException(404, "Message photo not found")
+    path = os.path.join(
+        settings.upload_dir,
+        str(user.organization_id),
+        "messages",
+        message.photo_path,
+    )
+    if not os.path.isfile(path):
+        raise HTTPException(404, "Message photo not found")
+    return FileResponse(path, media_type=message.photo_mime)
 
 def _supervisor_media_project_access(
     user: User,
@@ -3220,15 +3895,23 @@ async def broadcast(org_id: int, payload: dict):
         }
         for ws in recipients:
             recipient = users_by_id.get(socket_users.get(ws))
-            if not recipient or recipient.role not in live_roles:
+            if not recipient:
                 stale.append(ws)
                 continue
-            if recipient.role == "supervisor" and not _supervisor_assignment_access(
-                recipient,
-                payload.get("assignment_id"),
-                db,
-            ):
-                continue
+            if payload.get("type") in {"messenger_message", "messenger_read"}:
+                thread_id = payload.get("thread_id")
+                thread = db.get(MessengerThread, thread_id) if isinstance(thread_id, int) else None
+                if not thread or not _messenger_thread_access(thread, recipient, db):
+                    continue
+            else:
+                if recipient.role not in live_roles:
+                    continue
+                if recipient.role == "supervisor" and not _supervisor_assignment_access(
+                    recipient,
+                    payload.get("assignment_id"),
+                    db,
+                ):
+                    continue
             try:
                 await ws.send_json(payload)
             except Exception:
@@ -3263,7 +3946,7 @@ async def live(websocket: WebSocket, org_id: int):
         token_version = payload.get("ver", 0)
         if (not user or not user.active or user.organization_id != org_id
                 or type(token_version) is not int or token_version != user.token_version
-                or user.role not in ("supervisor", "research_manager", "situation_room_officer", "org_admin", "platform_admin", "super_admin")):
+                or user.role not in ("enumerator", "supervisor", "research_manager", "situation_room_officer", "org_admin", "platform_admin", "super_admin")):
             logger.warning(
                 "Live WebSocket authorization rejected (user_id=%s, organization_matches=%s, role=%s, token_version=%r, stored_token_version=%r)",
                 payload.get("sub"), bool(user and user.organization_id == org_id),
@@ -3284,7 +3967,9 @@ async def live(websocket: WebSocket, org_id: int):
         audit_country_access_bypass(db, user)
         if access_decision.reason == "verified_account_exception":
             audit_country_access_exception_use(db, user)
-        await websocket.accept(subprotocol="cmrg-auth")
+        await websocket.accept(
+            subprotocol="cmrg-auth" if protocols[:1] == ["cmrg-auth"] else None,
+        )
         sockets.setdefault(org_id, set()).add(websocket)
         socket_users[websocket] = user.id
         latest = {}
@@ -3295,6 +3980,8 @@ async def live(websocket: WebSocket, org_id: int):
                     _supervisor_assignment_ids(user, db, active_only=True),
                 ),
             )
+        elif user.role == "enumerator":
+            ping_query = ping_query.filter(LocationPing.user_id == user.id)
         pings = ping_query.order_by(
             func.coalesce(LocationPing.captured_at, LocationPing.recorded_at).desc(),
             LocationPing.id.desc(),
@@ -3328,7 +4015,7 @@ async def live(websocket: WebSocket, org_id: int):
                 if (not current_user_record or not current_user_record.active
                         or current_user_record.organization_id != org_id
                         or current_user_record.token_version != token_version
-                        or current_user_record.role not in ("supervisor", "research_manager", "situation_room_officer", "org_admin", "platform_admin", "super_admin")):
+                        or current_user_record.role not in ("enumerator", "supervisor", "research_manager", "situation_room_officer", "org_admin", "platform_admin", "super_admin")):
                     await close_live_socket(websocket)
                     return
                 access_decision = country_access_decision(websocket, current_user_record, db)
@@ -3480,8 +4167,39 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
     gps_captured = submission_query.filter(
         Submission.latitude.is_not(None), Submission.longitude.is_not(None),
     ).count()
+    today_start = datetime.combine(
+        now.date(), datetime.min.time(), tzinfo=timezone.utc,
+    )
+    today_submission_query = submission_query.filter(
+        Submission.submitted_at >= today_start,
+    )
+    interviews_today = today_submission_query.count()
+    active_project_query = db.query(Project).filter_by(
+        organization_id=organization_id,
+        status="active",
+    )
+    if user.role == "supervisor":
+        active_project_query = active_project_query.filter(
+            Project.id.in_(_supervisor_project_ids(user, db)),
+        )
+    active_projects = active_project_query.count()
+    geofence_submission_query = scope_submission_query(
+        db.query(Submission).join(Form, Form.id == Submission.form_id).filter(
+            Submission.organization_id == organization_id,
+            Form.geofence_enabled.is_(True),
+        ),
+        user,
+        db,
+    )
+    geofence_checks = geofence_submission_query.count()
+    geofence_passed = geofence_submission_query.filter(
+        Submission.geofence_verified.is_(True),
+    ).count()
     flagged = submission_query.filter(
         func.json_array_length(Submission.quality_flags) > 0,
+    ).count()
+    pending_review = submission_query.filter(
+        or_(Submission.review_status == "pending", Submission.review_status.is_(None)),
     ).count()
     audio_uploaded = db.query(MediaAsset).filter_by(
         organization_id=organization_id,
@@ -3583,7 +4301,9 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
         feed.append({
             "id": row.id, "form_title": version.title if version else (form.title if form else ""),
             "form_version_number": version.version_number if version else None,
+            "project_id": project_id,
             "project_name": project.name if project else "Unassigned",
+            "enumerator_id": row.enumerator_id,
             "enumerator_name": people_by_id[row.enumerator_id].full_name if row.enumerator_id in people_by_id else "Unknown",
             "assignment_id": row.assignment_id,
             "assignment_issued_at": _iso_timestamp(assignment.created_at) if assignment else None,
@@ -3609,6 +4329,15 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
         "stats": {
             "total_received": total_received, "gps_captured": gps_captured,
             "audio_uploaded": audio_uploaded, "flagged": flagged,
+            "active_projects": active_projects,
+            "interviews_today": interviews_today,
+            "pending_review": pending_review,
+            "geofence_checked": geofence_checks,
+            "geofence_passed": geofence_passed,
+            "geofence_pass_rate": (
+                round(geofence_passed * 100 / geofence_checks, 1)
+                if geofence_checks else None
+            ),
         },
         "analytics": {
             "daily_received": daily_received,

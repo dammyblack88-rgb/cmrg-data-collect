@@ -31,6 +31,20 @@ class SecureOfflineDatabaseKeyStore {
 
   String _storageKey(int userId) => 'cmrg_offline_db_key_v1_u$userId';
 
+  Future<String?> readExistingKey({required int userId}) async {
+    if (userId <= 0) {
+      throw ArgumentError.value(userId, 'userId', 'Must be a positive ID.');
+    }
+
+    final existing = await storage.read(_storageKey(userId));
+    if (existing != null && !_keyPattern.hasMatch(existing)) {
+      throw const FormatException(
+        'The saved offline database key is invalid.',
+      );
+    }
+    return existing;
+  }
+
   Future<String> getOrCreateKey({
     required int userId,
     required bool databaseExists,
@@ -40,13 +54,8 @@ class SecureOfflineDatabaseKeyStore {
     }
 
     final keyName = _storageKey(userId);
-    final existing = await storage.read(keyName);
+    final existing = await readExistingKey(userId: userId);
     if (existing != null) {
-      if (!_keyPattern.hasMatch(existing)) {
-        throw const FormatException(
-          'The saved offline database key is invalid.',
-        );
-      }
       return existing;
     }
     if (databaseExists) {

@@ -15,6 +15,7 @@ import './SituationRoomMap.css';
 import './SituationRoomCharts.css';
 import './FieldIncidents.css';
 import SubmissionMediaReview from './SubmissionMediaReview.jsx';
+import FieldMessenger from './FieldMessenger.jsx';
 
 const markerIcon = new L.Icon({
   iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
@@ -168,12 +169,115 @@ function ReviewStatusChart({ items }) {
   );
 }
 
-function FitMapToMarkers({ points, pointKey }) {
+function AnimatedMetric({ value, suffix = '', decimals = 0 }) {
+  const numericValue = typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : null;
+  const [displayValue, setDisplayValue] = useState(numericValue || 0);
+  const displayValueRef = useRef(numericValue || 0);
+
+  useEffect(() => {
+    if (numericValue == null) return undefined;
+    const startValue = displayValueRef.current;
+    const startedAt = performance.now();
+    let frameId;
+    const animate = now => {
+      const progress = Math.min(1, (now - startedAt) / 650);
+      const eased = 1 - (1 - progress) ** 3;
+      const nextValue = startValue + (numericValue - startValue) * eased;
+      displayValueRef.current = nextValue;
+      setDisplayValue(nextValue);
+      if (progress < 1) frameId = requestAnimationFrame(animate);
+    };
+    frameId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frameId);
+  }, [numericValue]);
+
+  if (numericValue == null) return <>{value ?? '—'}</>;
+  return (
+    <>
+      {displayValue.toLocaleString(undefined, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })}
+      {suffix}
+    </>
+  );
+}
+
+function MotionGlobe({ activeCount }) {
+  return (
+    <article className="situation-globe-panel">
+      <div className="situation-globe-copy">
+        <p className="situation-kicker">REGIONAL SIGNAL</p>
+        <h3>West Africa field network</h3>
+        <p>Live field activity routed to CMRG headquarters.</p>
+        <div className="situation-globe-status">
+          <span className="situation-live-dot" />
+          <strong>{activeCount}</strong>
+          <span>enumerators live</span>
+        </div>
+        <small>NETWORK FOCUS · NIGERIA</small>
+      </div>
+      <div
+        className="situation-globe"
+        role="img"
+        aria-label={`Animated West Africa globe focused on Nigeria, with ${activeCount} live enumerators`}
+      >
+        <svg viewBox="0 0 240 240" aria-hidden="true">
+          <defs>
+            <clipPath id="situation-globe-clip">
+              <circle cx="120" cy="120" r="94" />
+            </clipPath>
+            <radialGradient id="situation-globe-fill" cx="38%" cy="35%">
+              <stop offset="0%" stopColor="#153a52" />
+              <stop offset="100%" stopColor="#07131f" />
+            </radialGradient>
+          </defs>
+          <circle className="situation-globe-orbit" cx="120" cy="120" r="105" />
+          <circle className="situation-globe-surface" cx="120" cy="120" r="94" fill="url(#situation-globe-fill)" />
+          <g clipPath="url(#situation-globe-clip)">
+            <ellipse className="situation-globe-grid" cx="120" cy="120" rx="49" ry="94" />
+            <ellipse className="situation-globe-grid" cx="120" cy="120" rx="94" ry="35" />
+            <path
+              className="situation-globe-land"
+              d="M92 40 112 45 127 54 139 71 135 83 147 97 139 111 135 127 125 139 123 159 111 179 101 163 97 145 88 132 83 113 73 102 81 86 76 70 84 54Z"
+            />
+            <path className="situation-globe-arc arc-one" d="M42 77 Q93 35 123 108" />
+            <path className="situation-globe-arc arc-two" d="M190 67 Q151 62 123 108" />
+            <path className="situation-globe-arc arc-three" d="M63 174 Q92 162 123 108" />
+            <circle className="situation-globe-origin origin-one" cx="43" cy="77" r="3" />
+            <circle className="situation-globe-origin origin-two" cx="190" cy="67" r="3" />
+            <circle className="situation-globe-origin origin-three" cx="63" cy="174" r="3" />
+            <circle className="situation-globe-hq" cx="123" cy="108" r="4" />
+          </g>
+        </svg>
+        <span className="situation-globe-label">HQ · LAGOS</span>
+      </div>
+    </article>
+  );
+}
+
+function FitMapToMarkers({ points, pointKey, focused }) {
   const map = useMap();
   useEffect(() => {
+    if (focused) return;
     if (points.length === 1) map.setView(points[0], 12);
     if (points.length > 1) map.fitBounds(points, { padding: [28, 28], maxZoom: 13 });
-  }, [map, pointKey]);
+  }, [map, pointKey, focused]);
+  return null;
+}
+
+function FlyToPoint({ target }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!target) return;
+    map.flyTo(
+      [target.latitude, target.longitude],
+      Math.max(15, map.getZoom()),
+      { animate: true, duration: 1.15 },
+    );
+  }, [map, target?.id, target?.latitude, target?.longitude]);
   return null;
 }
 
@@ -201,10 +305,21 @@ export default function SituationRoom({
   const [incidents, setIncidents] = useState([]);
   const [incidentFilter, setIncidentFilter] = useState('');
   const [incidentNotes, setIncidentNotes] = useState({});
+  const [syncLatencyMs, setSyncLatencyMs] = useState(null);
+  const [focusedInterview, setFocusedInterview] = useState(null);
+  const [messengerOpen, setMessengerOpen] = useState(false);
+  const [messengerTarget, setMessengerTarget] = useState(null);
+  const [messengerRequestKey, setMessengerRequestKey] = useState(0);
   const apiRef = useRef(api);
+  const mapPanelRef = useRef(null);
   apiRef.current = api;
+  const loadPhotoBlob = useCallback(
+    path => apiRef.current(path, { responseType: 'blob' }),
+    [],
+  );
 
   const refresh = useCallback(async () => {
+    const startedAt = performance.now();
     setLoading(true);
     setLoadError('');
     try {
@@ -246,6 +361,7 @@ export default function SituationRoom({
     } catch (error) {
       setLoadError(`Could not load Situation Room data: ${error.message}`);
     } finally {
+      setSyncLatencyMs(Math.round(performance.now() - startedAt));
       setLoading(false);
     }
   }, [mapHours, mapProjectId, setLocations]);
@@ -293,6 +409,10 @@ export default function SituationRoom({
   const mappedInterviews = (mapData?.interviews || []).filter(
     item => item.latitude != null && item.longitude != null,
   );
+  const interviewLocationsById = useMemo(
+    () => new Map(mappedInterviews.map(interview => [interview.id, interview])),
+    [mapData],
+  );
   const mapTrails = (mapData?.trails || []).filter(
     trail => Array.isArray(trail.points) && trail.points.length > 1,
   );
@@ -323,10 +443,30 @@ export default function SituationRoom({
     ].some(value => value?.toLowerCase().includes(term));
   });
   const stats = dashboard?.stats || {};
+  const activeEnumeratorCount = enumerators.filter(
+    person => person.tracking_status === 'live',
+  ).length;
+  const latestSubmission = dashboard?.submissions?.[0] || null;
   const openIncidents = incidents.filter(item => item.status !== 'resolved').length;
   const visibleIncidents = incidentFilter
     ? incidents.filter(item => item.status === incidentFilter)
     : incidents;
+
+  const focusInterview = interview => {
+    setFocusedInterview(interview);
+    setMapHours('168');
+    mapPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const openMessenger = (enumeratorId, submission = null) => {
+    setMessengerTarget(enumeratorId ? {
+      enumeratorId,
+      submission,
+      requestKey: Date.now(),
+    } : null);
+    setMessengerRequestKey(value => value + 1);
+    setMessengerOpen(true);
+  };
 
   const importBoundary = async event => {
     const file = event.target.files?.[0];
@@ -390,41 +530,102 @@ export default function SituationRoom({
 
   return (
     <section className="situation-room">
-      <div className="section-head situation-heading">
-        <div>
-          <p className="situation-kicker">FIELD OPERATIONS / MONITORING</p>
-          <h2>Situation Room</h2>
-          <p className="muted">Monitor submissions, GPS evidence, audio uploads and fieldwork review flags.</p>
+      <div className="situation-command-header">
+        <div className="situation-command-symbol" aria-hidden="true">
+          <span />
         </div>
-        <button className="secondary" onClick={refresh} disabled={loading}>
-          {loading ? 'Refreshing…' : '↻ Refresh feed'}
+        <div className="situation-command-copy">
+          <p>CMRG FIELD INTELLIGENCE</p>
+          <h2>Situation Room</h2>
+        </div>
+        <p className="situation-command-description">
+          Real-time visibility into field operations, interviews, enumerator activity and research progress.
+        </p>
+        <div className="situation-command-status">
+          <span className="situation-live-badge"><span className="situation-live-dot" /> LIVE</span>
+          <small>WebSocket telemetry / 30 sec refresh</small>
+        </div>
+        <button className="situation-header-refresh" onClick={refresh} disabled={loading}>
+          {loading ? 'Refreshing…' : '↻ Refresh'}
+        </button>
+        <button className="situation-dispatch-button" onClick={() => openMessenger(null)}>
+          Dispatch messenger
         </button>
       </div>
 
       {loadError && <p className="situation-error" role="alert">{loadError}</p>}
 
       <div className="situation-stats" aria-label="Fieldwork summary">
-        <article className="situation-stat"><span>Total received</span><strong>{stats.total_received ?? '—'}</strong></article>
-        <article className="situation-stat"><span>GPS captured</span><strong>{stats.gps_captured ?? '—'}</strong></article>
-        <article className="situation-stat"><span>Audio uploaded</span><strong>{stats.audio_uploaded ?? '—'}</strong></article>
-        <article className="situation-stat situation-stat-flagged"><span>Flagged</span><strong>{stats.flagged ?? '—'}</strong></article>
-        <article className="situation-stat situation-stat-flagged"><span>Open field reports</span><strong>{openIncidents}</strong></article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">▦</span>
+          <div><span>Active projects</span><strong><AnimatedMetric value={stats.active_projects} /></strong></div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">♟</span>
+          <div><span>Enumerators online</span><strong><AnimatedMetric value={activeEnumeratorCount} /></strong></div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">▤</span>
+          <div><span>Total submissions</span><strong><AnimatedMetric value={stats.total_received} /></strong></div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">▣</span>
+          <div><span>Interviews today</span><strong><AnimatedMetric value={stats.interviews_today} /></strong></div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">⌖</span>
+          <div>
+            <span>Geofence pass rate</span>
+            <strong><AnimatedMetric value={stats.geofence_pass_rate} suffix="%" decimals={1} /></strong>
+          </div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">◷</span>
+          <div><span>Pending submissions</span><strong><AnimatedMetric value={stats.pending_review} /></strong></div>
+        </article>
+        <article className="situation-stat situation-stat-flagged">
+          <span className="situation-stat-icon">⚑</span>
+          <div><span>Flagged</span><strong><AnimatedMetric value={stats.flagged} /></strong></div>
+        </article>
+        <article className="situation-stat">
+          <span className="situation-stat-icon">↻</span>
+          <div><span>Sync latency</span><strong><AnimatedMetric value={syncLatencyMs} suffix=" ms" /></strong></div>
+        </article>
       </div>
 
       <div className="situation-analytics" aria-label="Submission analytics">
         <section className="panel situation-chart-panel">
-          <h3>Submission trend</h3>
-          <p>Accepted interviews by day over the last 14 days.</p>
+          <div className="situation-chart-heading">
+            <h3>Submission &amp; interview analytics</h3>
+            <span>7 Days</span>
+          </div>
           <SubmissionTrendChart points={dashboard?.analytics?.daily_received} />
         </section>
-        <section className="panel situation-chart-panel">
-          <h3>Review status</h3>
-          <p>All submissions in this workspace.</p>
+        <section className="panel situation-chart-panel situation-coverage-panel">
+          <h3>Global Research Coverage</h3>
+          <div className="situation-africa-coverage">
+            <div className="situation-africa-globe" aria-label="West Africa coverage visualization">
+              <span className="situation-africa-core" />
+              <span className="situation-africa-ring ring-a" />
+              <span className="situation-africa-ring ring-b" />
+              <span className="situation-africa-origin origin-a" />
+              <span className="situation-africa-origin origin-b" />
+              <span className="situation-africa-origin origin-c" />
+            </div>
+            <div className="situation-coverage-stats">
+              <div><strong>{(mapData?.projects || []).length}</strong><span>states / projects</span></div>
+              <div><strong>{mappedEnumerators.length}</strong><span>active locations</span></div>
+              <div><strong>{stats.gps_captured ?? 0}</strong><span>GPS evidence points</span></div>
+            </div>
+          </div>
+        </section>
+        <section className="panel situation-chart-panel situation-review-panel">
+          <h3>Submission quality</h3>
           <ReviewStatusChart items={dashboard?.analytics?.review_status_counts} />
         </section>
       </div>
 
-      <section className="panel situation-map-panel">
+      <section className="panel situation-map-panel" ref={mapPanelRef}>
         <div className="section-head">
           <div>
             <h3>Live enumerator map</h3>
@@ -437,7 +638,10 @@ export default function SituationRoom({
             Project
             <select
               value={mapProjectId}
-              onChange={event => setMapProjectId(event.target.value)}
+              onChange={event => {
+                setFocusedInterview(null);
+                setMapProjectId(event.target.value);
+              }}
             >
               <option value="">All projects</option>
               {(mapData?.projects || []).map(project => (
@@ -449,7 +653,13 @@ export default function SituationRoom({
           </label>
           <label>
             Trail period
-            <select value={mapHours} onChange={event => setMapHours(event.target.value)}>
+            <select
+              value={mapHours}
+              onChange={event => {
+                setFocusedInterview(null);
+                setMapHours(event.target.value);
+              }}
+            >
               <option value="24">Last 24 hours</option>
               <option value="72">Last 3 days</option>
               <option value="168">Last 7 days</option>
@@ -495,10 +705,19 @@ export default function SituationRoom({
             {mapPoints.length ? (
               <MapContainer center={center} zoom={12} scrollWheelZoom style={{ height: 330, width: '100%' }}>
                 <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
-                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  attribution='Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
                 />
-                <FitMapToMarkers points={mapPoints} pointKey={pointKey} />
+                <TileLayer
+                  attribution='&copy; Esri'
+                  url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+                />
+                <FitMapToMarkers
+                  points={mapPoints}
+                  pointKey={pointKey}
+                  focused={Boolean(focusedInterview)}
+                />
+                <FlyToPoint target={focusedInterview} />
                 {projectBoundaries.map(boundary => boundary.geojson && (
                   <GeoJSON
                     key={`boundary-${boundary.project_id}`}
@@ -514,38 +733,83 @@ export default function SituationRoom({
                   <Polyline
                     key={`trail-${trail.user_id}`}
                     positions={trail.points.map(point => [point.latitude, point.longitude])}
-                    pathOptions={{ color: '#6f42c1', weight: 3, opacity: 0.7 }}
+                    pathOptions={{
+                      color: '#35d5e5',
+                      weight: 3,
+                      opacity: 0.8,
+                      dashArray: '8 10',
+                      className: 'situation-movement-trail',
+                    }}
                   />
                 ))}
                 {mappedEnumerators.map(person => (
-                  <Marker key={person.user_id} position={[person.latitude, person.longitude]} icon={markerIcon}>
+                  <Marker
+                    key={person.user_id}
+                    position={[person.latitude, person.longitude]}
+                    icon={L.divIcon({
+                      className: `situation-location-marker ${person.tracking_status}`,
+                      html: '<span class="situation-marker-ring"></span><span class="situation-marker-core"></span>',
+                      iconSize: [28, 28],
+                      iconAnchor: [14, 14],
+                    })}
+                  >
                     <Popup>
                       <strong>{person.name}</strong><br />
                       {person.tracking_status === 'live' ? 'Live' : person.tracking_status.replace('_', ' ')}<br />
                       {formatAge(person.age_seconds)}<br />
                       Sync: {person.sync_status || 'unknown'}<br />
                       GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}<br />
-                      Battery {person.battery == null ? 'unknown' : `${person.battery}%`}
+                      Battery {person.battery == null ? 'unknown' : `${person.battery}%`}<br />
+                      <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
+                        Message Enumerator
+                      </button>
                     </Popup>
                   </Marker>
                 ))}
                 {mappedInterviews.map(interview => (
-                  <CircleMarker
-                    key={`interview-${interview.id}`}
-                    center={[interview.latitude, interview.longitude]}
-                    radius={6}
-                    pathOptions={{
-                      color: interview.review_status === 'approved' ? '#25824f' : '#d48616',
-                      fillOpacity: 0.85,
-                    }}
-                  >
-                    <Popup>
-                      <strong>Interview #{interview.id}</strong><br />
-                      {interview.form_title} · {interview.enumerator_name}<br />
-                      {interview.review_status.replaceAll('_', ' ')}<br />
-                      GPS ±{interview.accuracy == null ? '—' : `${Math.round(interview.accuracy)}m`}
-                    </Popup>
-                  </CircleMarker>
+                  <React.Fragment key={`interview-${interview.id}`}>
+                    <CircleMarker
+                      center={[interview.latitude, interview.longitude]}
+                      radius={14}
+                      pathOptions={{
+                        className: 'situation-interview-radar',
+                        color: '#38d6e6',
+                        fillOpacity: 0,
+                        opacity: 0.75,
+                        weight: 2,
+                      }}
+                    />
+                    <CircleMarker
+                      center={[interview.latitude, interview.longitude]}
+                      radius={6}
+                      pathOptions={{
+                        className: 'situation-interview-point',
+                        color: interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
+                        fillColor: interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
+                        fillOpacity: 0.9,
+                      }}
+                    >
+                      <Popup>
+                        <strong>Interview #{interview.id}</strong><br />
+                        {interview.form_title} · {interview.enumerator_name}<br />
+                        {interview.review_status.replaceAll('_', ' ')}<br />
+                        GPS ±{interview.accuracy == null ? '—' : `${Math.round(interview.accuracy)}m`}
+                        <br />
+                        <button
+                          type="button"
+                          className="situation-message-button"
+                          onClick={() => openMessenger(interview.enumerator_id, {
+                            id: interview.id,
+                            enumeratorId: interview.enumerator_id,
+                            projectId: interview.project_id,
+                            formTitle: interview.form_title,
+                          })}
+                        >
+                          QC presets
+                        </button>
+                      </Popup>
+                    </CircleMarker>
+                  </React.Fragment>
                 ))}
                 {mappedIncidents.map(incident => (
                   <Marker key={`incident-${incident.id}`} position={[incident.latitude, incident.longitude]} icon={markerIcon}>
@@ -559,7 +823,7 @@ export default function SituationRoom({
                 ))}
               </MapContainer>
             ) : (
-              <div className="situation-map-empty">No enumerator GPS positions received yet.</div>
+              <div className="situation-map-empty">No GPS positions or interview locations received yet.</div>
             )}
           </div>
           <div className="situation-enumerator-list" aria-label="Enumerator locations">
@@ -571,6 +835,9 @@ export default function SituationRoom({
                   <small>{person.tracking_status === 'live' ? 'Live' : person.tracking_status.replace('_', ' ')}</small>
                   <small>{formatAge(person.age_seconds)} · GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}</small>
                   <small>Sync: {person.sync_status || 'unknown'}{person.capture_source === 'offline_sync' ? ' · offline capture' : ''}</small>
+                  <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
+                    Message Enumerator
+                  </button>
                 </div>
                 <span className="situation-battery">{person.battery == null ? '—' : `${person.battery}%`}</span>
               </article>
@@ -634,12 +901,27 @@ export default function SituationRoom({
           ))}
         </div>
       </section>
+      {messengerOpen && (
+        <FieldMessenger
+          api={api}
+          apiBlob={loadPhotoBlob}
+          projects={mapData?.projects || []}
+          enumerators={enumerators}
+          initialEnumeratorId={messengerTarget?.enumeratorId || null}
+          initialProjectId={messengerTarget?.submission?.projectId || null}
+          initialSubmission={messengerTarget?.submission || null}
+          onSubmissionReviewed={() => refresh()}
+          requestKey={messengerTarget?.requestKey || messengerRequestKey}
+          refreshKey={refreshKey}
+          onClose={() => setMessengerOpen(false)}
+        />
+      )}
 
       <section className="panel situation-feed-panel">
         <div className="section-head situation-feed-heading">
           <div>
-            <h3>Incident &amp; submission feed</h3>
-            <p className="muted">Latest accepted interviews; GPS and audio status reflect received data.</p>
+            <h3>⚡ Live Field Activity Feed</h3>
+            <p className="muted">Real-time accepted submissions and field reports.</p>
           </div>
           <div className="situation-feed-controls">
             <label>
@@ -655,10 +937,38 @@ export default function SituationRoom({
             </label>
           </div>
         </div>
+        <div className="situation-activity-list" aria-live="polite" key={refreshKey ?? 0}>
+          {feed.slice(0, 7).map((submission, index) => (
+            <article className={`situation-activity-item ${submission.quality_flags?.length ? 'flagged' : ''}`} key={submission.id}>
+              <span className="situation-activity-icon">
+                {submission.quality_flags?.length ? '⚑' : '✓'}
+              </span>
+              <div>
+                <time>{submission.submitted_at ? new Date(submission.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Time unavailable'}</time>
+                <strong>
+                  {submission.enumerator_name} {submission.quality_flags?.length ? 'has a flagged submission' : 'completed an interview'}
+                </strong>
+                <small>{submission.project_name} · {submission.form_title}</small>
+              </div>
+              {interviewLocationsById.has(submission.id) && (
+                <button
+                  type="button"
+                  onClick={() => focusInterview(interviewLocationsById.get(submission.id))}
+                  aria-label={`Locate submission ${submission.id}`}
+                >
+                  ◉
+                </button>
+              )}
+            </article>
+          ))}
+          {!feed.length && (
+            <div className="situation-feed-empty">Waiting for the next live field submission.</div>
+          )}
+        </div>
         <div className="situation-feed-table-wrap">
           <table className="situation-feed-table">
             <thead>
-              <tr><th>Received</th><th>Enumerator</th><th>Project / questionnaire</th><th>Timing</th><th>GPS</th><th>Audio</th><th>Review</th><th>Media</th></tr>
+              <tr><th>Received</th><th>Enumerator</th><th>Project / questionnaire</th><th>Timing</th><th>GPS</th><th>Audio</th><th>Review</th><th>Media</th><th>QC dispatch</th></tr>
             </thead>
             <tbody>
               {feed.map(submission => (
@@ -693,7 +1003,18 @@ export default function SituationRoom({
                       <small>Device times are reported by the enumerator app; delayed offline sync is not evidence of misconduct.</small>
                     </details>
                   </td>
-                  <td>{submission.gps_captured ? `Captured${submission.gps_accuracy == null ? '' : ` · ±${Math.round(submission.gps_accuracy)}m`}` : 'Missing'}</td>
+                  <td>
+                    {submission.gps_captured ? `Captured${submission.gps_accuracy == null ? '' : ` · ±${Math.round(submission.gps_accuracy)}m`}` : 'Missing'}
+                    {interviewLocationsById.has(submission.id) && (
+                      <button
+                        className="situation-locate-button"
+                        type="button"
+                        onClick={() => focusInterview(interviewLocationsById.get(submission.id))}
+                      >
+                        Locate
+                      </button>
+                    )}
+                  </td>
                   <td>{submission.audio_uploaded ? 'Uploaded' : '—'}</td>
                   <td>
                     <span className={`situation-review-badge ${submission.quality_flags?.length ? 'flagged' : submission.review_status}`}>
@@ -702,9 +1023,24 @@ export default function SituationRoom({
                     {submission.quality_flags?.length > 0 && <small>{submission.quality_flags.join(', ')}</small>}
                   </td>
                   <td><SubmissionMediaReview submissionId={submission.id} /></td>
+                  <td>
+                    <button
+                      className="situation-message-button"
+                      type="button"
+                      disabled={!submission.enumerator_id || !submission.project_id}
+                      onClick={() => openMessenger(submission.enumerator_id, {
+                        id: submission.id,
+                        enumeratorId: submission.enumerator_id,
+                        projectId: submission.project_id,
+                        formTitle: submission.form_title,
+                      })}
+                    >
+                      QC presets
+                    </button>
+                  </td>
                 </tr>
               ))}
-              {!feed.length && <tr><td className="situation-feed-empty" colSpan="8">No submissions match this filter.</td></tr>}
+              {!feed.length && <tr><td className="situation-feed-empty" colSpan="9">No submissions match this filter.</td></tr>}
             </tbody>
           </table>
         </div>

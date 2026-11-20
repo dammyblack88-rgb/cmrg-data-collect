@@ -4517,6 +4517,801 @@ class CachedIdentityCapturesCompanion
   }
 }
 
+class $CachedMessengerThreadsTable extends CachedMessengerThreads
+    with TableInfo<$CachedMessengerThreadsTable, CachedMessengerThread> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedMessengerThreadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<int> threadId = GeneratedColumn<int>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [userId, threadId, payload];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_messenger_threads';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedMessengerThread> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, threadId};
+  @override
+  CachedMessengerThread map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedMessengerThread(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedMessengerThreadsTable createAlias(String alias) {
+    return $CachedMessengerThreadsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedMessengerThread extends DataClass
+    implements Insertable<CachedMessengerThread> {
+  final int userId;
+  final int threadId;
+  final String payload;
+  const CachedMessengerThread({
+    required this.userId,
+    required this.threadId,
+    required this.payload,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['thread_id'] = Variable<int>(threadId);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  CachedMessengerThreadsCompanion toCompanion(bool nullToAbsent) {
+    return CachedMessengerThreadsCompanion(
+      userId: Value(userId),
+      threadId: Value(threadId),
+      payload: Value(payload),
+    );
+  }
+
+  factory CachedMessengerThread.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedMessengerThread(
+      userId: serializer.fromJson<int>(json['userId']),
+      threadId: serializer.fromJson<int>(json['threadId']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'threadId': serializer.toJson<int>(threadId),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  CachedMessengerThread copyWith({
+    int? userId,
+    int? threadId,
+    String? payload,
+  }) => CachedMessengerThread(
+    userId: userId ?? this.userId,
+    threadId: threadId ?? this.threadId,
+    payload: payload ?? this.payload,
+  );
+  CachedMessengerThread copyWithCompanion(
+    CachedMessengerThreadsCompanion data,
+  ) {
+    return CachedMessengerThread(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedMessengerThread(')
+          ..write('userId: $userId, ')
+          ..write('threadId: $threadId, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(userId, threadId, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedMessengerThread &&
+          other.userId == this.userId &&
+          other.threadId == this.threadId &&
+          other.payload == this.payload);
+}
+
+class CachedMessengerThreadsCompanion
+    extends UpdateCompanion<CachedMessengerThread> {
+  final Value<int> userId;
+  final Value<int> threadId;
+  final Value<String> payload;
+  final Value<int> rowid;
+  const CachedMessengerThreadsCompanion({
+    this.userId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedMessengerThreadsCompanion.insert({
+    required int userId,
+    required int threadId,
+    required String payload,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       threadId = Value(threadId),
+       payload = Value(payload);
+  static Insertable<CachedMessengerThread> custom({
+    Expression<int>? userId,
+    Expression<int>? threadId,
+    Expression<String>? payload,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (threadId != null) 'thread_id': threadId,
+      if (payload != null) 'payload': payload,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedMessengerThreadsCompanion copyWith({
+    Value<int>? userId,
+    Value<int>? threadId,
+    Value<String>? payload,
+    Value<int>? rowid,
+  }) {
+    return CachedMessengerThreadsCompanion(
+      userId: userId ?? this.userId,
+      threadId: threadId ?? this.threadId,
+      payload: payload ?? this.payload,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<int>(threadId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedMessengerThreadsCompanion(')
+          ..write('userId: $userId, ')
+          ..write('threadId: $threadId, ')
+          ..write('payload: $payload, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedMessengerMessagesTable extends CachedMessengerMessages
+    with TableInfo<$CachedMessengerMessagesTable, CachedMessengerMessage> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedMessengerMessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<int> threadId = GeneratedColumn<int>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientIdMeta = const VerificationMeta(
+    'clientId',
+  );
+  @override
+  late final GeneratedColumn<String> clientId = GeneratedColumn<String>(
+    'client_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _photoBytesMeta = const VerificationMeta(
+    'photoBytes',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> photoBytes = GeneratedColumn<Uint8List>(
+    'photo_bytes',
+    aliasedName,
+    true,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _photoMimeMeta = const VerificationMeta(
+    'photoMime',
+  );
+  @override
+  late final GeneratedColumn<String> photoMime = GeneratedColumn<String>(
+    'photo_mime',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pendingMeta = const VerificationMeta(
+    'pending',
+  );
+  @override
+  late final GeneratedColumn<bool> pending = GeneratedColumn<bool>(
+    'pending',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pending" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    userId,
+    threadId,
+    clientId,
+    payload,
+    photoBytes,
+    photoMime,
+    pending,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_messenger_messages';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedMessengerMessage> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('client_id')) {
+      context.handle(
+        _clientIdMeta,
+        clientId.isAcceptableOrUnknown(data['client_id']!, _clientIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_clientIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    if (data.containsKey('photo_bytes')) {
+      context.handle(
+        _photoBytesMeta,
+        photoBytes.isAcceptableOrUnknown(data['photo_bytes']!, _photoBytesMeta),
+      );
+    }
+    if (data.containsKey('photo_mime')) {
+      context.handle(
+        _photoMimeMeta,
+        photoMime.isAcceptableOrUnknown(data['photo_mime']!, _photoMimeMeta),
+      );
+    }
+    if (data.containsKey('pending')) {
+      context.handle(
+        _pendingMeta,
+        pending.isAcceptableOrUnknown(data['pending']!, _pendingMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, clientId};
+  @override
+  CachedMessengerMessage map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedMessengerMessage(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      clientId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+      photoBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}photo_bytes'],
+      ),
+      photoMime: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}photo_mime'],
+      ),
+      pending: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pending'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedMessengerMessagesTable createAlias(String alias) {
+    return $CachedMessengerMessagesTable(attachedDatabase, alias);
+  }
+}
+
+class CachedMessengerMessage extends DataClass
+    implements Insertable<CachedMessengerMessage> {
+  final int userId;
+  final int threadId;
+  final String clientId;
+  final String payload;
+  final Uint8List? photoBytes;
+  final String? photoMime;
+  final bool pending;
+  final String createdAt;
+  const CachedMessengerMessage({
+    required this.userId,
+    required this.threadId,
+    required this.clientId,
+    required this.payload,
+    this.photoBytes,
+    this.photoMime,
+    required this.pending,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['thread_id'] = Variable<int>(threadId);
+    map['client_id'] = Variable<String>(clientId);
+    map['payload'] = Variable<String>(payload);
+    if (!nullToAbsent || photoBytes != null) {
+      map['photo_bytes'] = Variable<Uint8List>(photoBytes);
+    }
+    if (!nullToAbsent || photoMime != null) {
+      map['photo_mime'] = Variable<String>(photoMime);
+    }
+    map['pending'] = Variable<bool>(pending);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  CachedMessengerMessagesCompanion toCompanion(bool nullToAbsent) {
+    return CachedMessengerMessagesCompanion(
+      userId: Value(userId),
+      threadId: Value(threadId),
+      clientId: Value(clientId),
+      payload: Value(payload),
+      photoBytes: photoBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoBytes),
+      photoMime: photoMime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoMime),
+      pending: Value(pending),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CachedMessengerMessage.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedMessengerMessage(
+      userId: serializer.fromJson<int>(json['userId']),
+      threadId: serializer.fromJson<int>(json['threadId']),
+      clientId: serializer.fromJson<String>(json['clientId']),
+      payload: serializer.fromJson<String>(json['payload']),
+      photoBytes: serializer.fromJson<Uint8List?>(json['photoBytes']),
+      photoMime: serializer.fromJson<String?>(json['photoMime']),
+      pending: serializer.fromJson<bool>(json['pending']),
+      createdAt: serializer.fromJson<String>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'threadId': serializer.toJson<int>(threadId),
+      'clientId': serializer.toJson<String>(clientId),
+      'payload': serializer.toJson<String>(payload),
+      'photoBytes': serializer.toJson<Uint8List?>(photoBytes),
+      'photoMime': serializer.toJson<String?>(photoMime),
+      'pending': serializer.toJson<bool>(pending),
+      'createdAt': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  CachedMessengerMessage copyWith({
+    int? userId,
+    int? threadId,
+    String? clientId,
+    String? payload,
+    Value<Uint8List?> photoBytes = const Value.absent(),
+    Value<String?> photoMime = const Value.absent(),
+    bool? pending,
+    String? createdAt,
+  }) => CachedMessengerMessage(
+    userId: userId ?? this.userId,
+    threadId: threadId ?? this.threadId,
+    clientId: clientId ?? this.clientId,
+    payload: payload ?? this.payload,
+    photoBytes: photoBytes.present ? photoBytes.value : this.photoBytes,
+    photoMime: photoMime.present ? photoMime.value : this.photoMime,
+    pending: pending ?? this.pending,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CachedMessengerMessage copyWithCompanion(
+    CachedMessengerMessagesCompanion data,
+  ) {
+    return CachedMessengerMessage(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      clientId: data.clientId.present ? data.clientId.value : this.clientId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+      photoBytes: data.photoBytes.present
+          ? data.photoBytes.value
+          : this.photoBytes,
+      photoMime: data.photoMime.present ? data.photoMime.value : this.photoMime,
+      pending: data.pending.present ? data.pending.value : this.pending,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedMessengerMessage(')
+          ..write('userId: $userId, ')
+          ..write('threadId: $threadId, ')
+          ..write('clientId: $clientId, ')
+          ..write('payload: $payload, ')
+          ..write('photoBytes: $photoBytes, ')
+          ..write('photoMime: $photoMime, ')
+          ..write('pending: $pending, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    userId,
+    threadId,
+    clientId,
+    payload,
+    $driftBlobEquality.hash(photoBytes),
+    photoMime,
+    pending,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedMessengerMessage &&
+          other.userId == this.userId &&
+          other.threadId == this.threadId &&
+          other.clientId == this.clientId &&
+          other.payload == this.payload &&
+          $driftBlobEquality.equals(other.photoBytes, this.photoBytes) &&
+          other.photoMime == this.photoMime &&
+          other.pending == this.pending &&
+          other.createdAt == this.createdAt);
+}
+
+class CachedMessengerMessagesCompanion
+    extends UpdateCompanion<CachedMessengerMessage> {
+  final Value<int> userId;
+  final Value<int> threadId;
+  final Value<String> clientId;
+  final Value<String> payload;
+  final Value<Uint8List?> photoBytes;
+  final Value<String?> photoMime;
+  final Value<bool> pending;
+  final Value<String> createdAt;
+  final Value<int> rowid;
+  const CachedMessengerMessagesCompanion({
+    this.userId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.clientId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.photoBytes = const Value.absent(),
+    this.photoMime = const Value.absent(),
+    this.pending = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedMessengerMessagesCompanion.insert({
+    required int userId,
+    required int threadId,
+    required String clientId,
+    required String payload,
+    this.photoBytes = const Value.absent(),
+    this.photoMime = const Value.absent(),
+    this.pending = const Value.absent(),
+    required String createdAt,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       threadId = Value(threadId),
+       clientId = Value(clientId),
+       payload = Value(payload),
+       createdAt = Value(createdAt);
+  static Insertable<CachedMessengerMessage> custom({
+    Expression<int>? userId,
+    Expression<int>? threadId,
+    Expression<String>? clientId,
+    Expression<String>? payload,
+    Expression<Uint8List>? photoBytes,
+    Expression<String>? photoMime,
+    Expression<bool>? pending,
+    Expression<String>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (threadId != null) 'thread_id': threadId,
+      if (clientId != null) 'client_id': clientId,
+      if (payload != null) 'payload': payload,
+      if (photoBytes != null) 'photo_bytes': photoBytes,
+      if (photoMime != null) 'photo_mime': photoMime,
+      if (pending != null) 'pending': pending,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedMessengerMessagesCompanion copyWith({
+    Value<int>? userId,
+    Value<int>? threadId,
+    Value<String>? clientId,
+    Value<String>? payload,
+    Value<Uint8List?>? photoBytes,
+    Value<String?>? photoMime,
+    Value<bool>? pending,
+    Value<String>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return CachedMessengerMessagesCompanion(
+      userId: userId ?? this.userId,
+      threadId: threadId ?? this.threadId,
+      clientId: clientId ?? this.clientId,
+      payload: payload ?? this.payload,
+      photoBytes: photoBytes ?? this.photoBytes,
+      photoMime: photoMime ?? this.photoMime,
+      pending: pending ?? this.pending,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<int>(threadId.value);
+    }
+    if (clientId.present) {
+      map['client_id'] = Variable<String>(clientId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (photoBytes.present) {
+      map['photo_bytes'] = Variable<Uint8List>(photoBytes.value);
+    }
+    if (photoMime.present) {
+      map['photo_mime'] = Variable<String>(photoMime.value);
+    }
+    if (pending.present) {
+      map['pending'] = Variable<bool>(pending.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedMessengerMessagesCompanion(')
+          ..write('userId: $userId, ')
+          ..write('threadId: $threadId, ')
+          ..write('clientId: $clientId, ')
+          ..write('payload: $payload, ')
+          ..write('photoBytes: $photoBytes, ')
+          ..write('photoMime: $photoMime, ')
+          ..write('pending: $pending, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$OfflineDatabase extends GeneratedDatabase {
   _$OfflineDatabase(QueryExecutor e) : super(e);
   $OfflineDatabaseManager get managers => $OfflineDatabaseManager(this);
@@ -4536,6 +5331,10 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
       $CachedLocationHistoryTable(this);
   late final $CachedIdentityCapturesTable cachedIdentityCaptures =
       $CachedIdentityCapturesTable(this);
+  late final $CachedMessengerThreadsTable cachedMessengerThreads =
+      $CachedMessengerThreadsTable(this);
+  late final $CachedMessengerMessagesTable cachedMessengerMessages =
+      $CachedMessengerMessagesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -4549,6 +5348,8 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
     cachedAudioRecordingChunks,
     cachedLocationHistory,
     cachedIdentityCaptures,
+    cachedMessengerThreads,
+    cachedMessengerMessages,
   ];
 }
 
@@ -7003,6 +7804,489 @@ typedef $$CachedIdentityCapturesTableProcessedTableManager =
       CachedIdentityCapture,
       PrefetchHooks Function()
     >;
+typedef $$CachedMessengerThreadsTableCreateCompanionBuilder =
+    CachedMessengerThreadsCompanion Function({
+      required int userId,
+      required int threadId,
+      required String payload,
+      Value<int> rowid,
+    });
+typedef $$CachedMessengerThreadsTableUpdateCompanionBuilder =
+    CachedMessengerThreadsCompanion Function({
+      Value<int> userId,
+      Value<int> threadId,
+      Value<String> payload,
+      Value<int> rowid,
+    });
+
+class $$CachedMessengerThreadsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerThreadsTable> {
+  $$CachedMessengerThreadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedMessengerThreadsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerThreadsTable> {
+  $$CachedMessengerThreadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedMessengerThreadsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerThreadsTable> {
+  $$CachedMessengerThreadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<int> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$CachedMessengerThreadsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedMessengerThreadsTable,
+          CachedMessengerThread,
+          $$CachedMessengerThreadsTableFilterComposer,
+          $$CachedMessengerThreadsTableOrderingComposer,
+          $$CachedMessengerThreadsTableAnnotationComposer,
+          $$CachedMessengerThreadsTableCreateCompanionBuilder,
+          $$CachedMessengerThreadsTableUpdateCompanionBuilder,
+          (
+            CachedMessengerThread,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedMessengerThreadsTable,
+              CachedMessengerThread
+            >,
+          ),
+          CachedMessengerThread,
+          PrefetchHooks Function()
+        > {
+  $$CachedMessengerThreadsTableTableManager(
+    _$OfflineDatabase db,
+    $CachedMessengerThreadsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedMessengerThreadsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedMessengerThreadsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedMessengerThreadsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                Value<int> threadId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedMessengerThreadsCompanion(
+                userId: userId,
+                threadId: threadId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int userId,
+                required int threadId,
+                required String payload,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedMessengerThreadsCompanion.insert(
+                userId: userId,
+                threadId: threadId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedMessengerThreadsTable,
+                    CachedMessengerThread
+                  >(table),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedMessengerThreadsTable,
+                    CachedMessengerThread
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedMessengerThreadsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedMessengerThreadsTable,
+      CachedMessengerThread,
+      $$CachedMessengerThreadsTableFilterComposer,
+      $$CachedMessengerThreadsTableOrderingComposer,
+      $$CachedMessengerThreadsTableAnnotationComposer,
+      $$CachedMessengerThreadsTableCreateCompanionBuilder,
+      $$CachedMessengerThreadsTableUpdateCompanionBuilder,
+      (
+        CachedMessengerThread,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedMessengerThreadsTable,
+          CachedMessengerThread
+        >,
+      ),
+      CachedMessengerThread,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedMessengerMessagesTableCreateCompanionBuilder =
+    CachedMessengerMessagesCompanion Function({
+      required int userId,
+      required int threadId,
+      required String clientId,
+      required String payload,
+      Value<Uint8List?> photoBytes,
+      Value<String?> photoMime,
+      Value<bool> pending,
+      required String createdAt,
+      Value<int> rowid,
+    });
+typedef $$CachedMessengerMessagesTableUpdateCompanionBuilder =
+    CachedMessengerMessagesCompanion Function({
+      Value<int> userId,
+      Value<int> threadId,
+      Value<String> clientId,
+      Value<String> payload,
+      Value<Uint8List?> photoBytes,
+      Value<String?> photoMime,
+      Value<bool> pending,
+      Value<String> createdAt,
+      Value<int> rowid,
+    });
+
+class $$CachedMessengerMessagesTableFilterComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerMessagesTable> {
+  $$CachedMessengerMessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientId => $composableBuilder(
+    column: $table.clientId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get photoBytes => $composableBuilder(
+    column: $table.photoBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get photoMime => $composableBuilder(
+    column: $table.photoMime,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pending => $composableBuilder(
+    column: $table.pending,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedMessengerMessagesTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerMessagesTable> {
+  $$CachedMessengerMessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientId => $composableBuilder(
+    column: $table.clientId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get photoBytes => $composableBuilder(
+    column: $table.photoBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get photoMime => $composableBuilder(
+    column: $table.photoMime,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pending => $composableBuilder(
+    column: $table.pending,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedMessengerMessagesTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $CachedMessengerMessagesTable> {
+  $$CachedMessengerMessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<int> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientId =>
+      $composableBuilder(column: $table.clientId, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get photoBytes => $composableBuilder(
+    column: $table.photoBytes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get photoMime =>
+      $composableBuilder(column: $table.photoMime, builder: (column) => column);
+
+  GeneratedColumn<bool> get pending =>
+      $composableBuilder(column: $table.pending, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$CachedMessengerMessagesTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedMessengerMessagesTable,
+          CachedMessengerMessage,
+          $$CachedMessengerMessagesTableFilterComposer,
+          $$CachedMessengerMessagesTableOrderingComposer,
+          $$CachedMessengerMessagesTableAnnotationComposer,
+          $$CachedMessengerMessagesTableCreateCompanionBuilder,
+          $$CachedMessengerMessagesTableUpdateCompanionBuilder,
+          (
+            CachedMessengerMessage,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedMessengerMessagesTable,
+              CachedMessengerMessage
+            >,
+          ),
+          CachedMessengerMessage,
+          PrefetchHooks Function()
+        > {
+  $$CachedMessengerMessagesTableTableManager(
+    _$OfflineDatabase db,
+    $CachedMessengerMessagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedMessengerMessagesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedMessengerMessagesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedMessengerMessagesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                Value<int> threadId = const Value.absent(),
+                Value<String> clientId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<Uint8List?> photoBytes = const Value.absent(),
+                Value<String?> photoMime = const Value.absent(),
+                Value<bool> pending = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedMessengerMessagesCompanion(
+                userId: userId,
+                threadId: threadId,
+                clientId: clientId,
+                payload: payload,
+                photoBytes: photoBytes,
+                photoMime: photoMime,
+                pending: pending,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int userId,
+                required int threadId,
+                required String clientId,
+                required String payload,
+                Value<Uint8List?> photoBytes = const Value.absent(),
+                Value<String?> photoMime = const Value.absent(),
+                Value<bool> pending = const Value.absent(),
+                required String createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedMessengerMessagesCompanion.insert(
+                userId: userId,
+                threadId: threadId,
+                clientId: clientId,
+                payload: payload,
+                photoBytes: photoBytes,
+                photoMime: photoMime,
+                pending: pending,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedMessengerMessagesTable,
+                    CachedMessengerMessage
+                  >(table),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedMessengerMessagesTable,
+                    CachedMessengerMessage
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedMessengerMessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedMessengerMessagesTable,
+      CachedMessengerMessage,
+      $$CachedMessengerMessagesTableFilterComposer,
+      $$CachedMessengerMessagesTableOrderingComposer,
+      $$CachedMessengerMessagesTableAnnotationComposer,
+      $$CachedMessengerMessagesTableCreateCompanionBuilder,
+      $$CachedMessengerMessagesTableUpdateCompanionBuilder,
+      (
+        CachedMessengerMessage,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedMessengerMessagesTable,
+          CachedMessengerMessage
+        >,
+      ),
+      CachedMessengerMessage,
+      PrefetchHooks Function()
+    >;
 
 class $OfflineDatabaseManager {
   final _$OfflineDatabase _db;
@@ -7032,5 +8316,15 @@ class $OfflineDatabaseManager {
       $$CachedIdentityCapturesTableTableManager(
         _db,
         _db.cachedIdentityCaptures,
+      );
+  $$CachedMessengerThreadsTableTableManager get cachedMessengerThreads =>
+      $$CachedMessengerThreadsTableTableManager(
+        _db,
+        _db.cachedMessengerThreads,
+      );
+  $$CachedMessengerMessagesTableTableManager get cachedMessengerMessages =>
+      $$CachedMessengerMessagesTableTableManager(
+        _db,
+        _db.cachedMessengerMessages,
       );
 }

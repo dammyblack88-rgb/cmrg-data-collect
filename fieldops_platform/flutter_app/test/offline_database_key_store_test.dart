@@ -41,6 +41,17 @@ void main() {
     expect(otherUser, isNot(first));
   });
 
+  test('reads a saved key without creating a key for another account', () async {
+    final key = await keyStore.getOrCreateKey(
+      userId: 42,
+      databaseExists: false,
+    );
+
+    expect(await keyStore.readExistingKey(userId: 42), key);
+    expect(await keyStore.readExistingKey(userId: 19), isNull);
+    expect(storage.values, hasLength(1));
+  });
+
   test('does not replace a missing key for an existing database', () async {
     await expectLater(
       keyStore.getOrCreateKey(userId: 42, databaseExists: true),

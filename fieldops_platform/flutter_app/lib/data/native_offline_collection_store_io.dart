@@ -10,6 +10,7 @@ import 'drift_location_history_store.dart';
 import 'drift_offline_media_outbox_store.dart';
 import 'drift_offline_collection_store.dart';
 import 'drift_submission_outbox_store.dart';
+import 'field_messenger_store.dart';
 import 'interview_draft_store.dart';
 import 'identity_capture_outbox.dart';
 import 'location_tracking.dart';
@@ -26,6 +27,9 @@ class NativeOfflineStores {
     required this.submissionOutbox,
     required this.mediaOutbox,
     required this.identityCaptureOutbox,
+    this.fieldMessengerStore,
+    required this.ensureOfflineKey,
+    required this.readOfflineKey,
     this.locationHistoryStore,
   });
 
@@ -34,6 +38,9 @@ class NativeOfflineStores {
   final SubmissionOutboxStore submissionOutbox;
   final OfflineMediaOutboxStore mediaOutbox;
   final IdentityCaptureOutboxStore identityCaptureOutbox;
+  final FieldMessengerStore? fieldMessengerStore;
+  final Future<String> Function(int userId) ensureOfflineKey;
+  final Future<String?> Function(int userId) readOfflineKey;
   final LocationHistoryStore? locationHistoryStore;
 }
 
@@ -53,6 +60,24 @@ NativeOfflineStores? createOfflineStores() {
     );
     return OfflineDatabase.open(path: file.path, keyHex: key);
   });
+  Future<File> databaseFileForUser(int userId) async {
+    final directory = await getApplicationSupportDirectory();
+    return File(
+      '${directory.path}${Platform.pathSeparator}cmrg_offline_v1_u$userId.db',
+    );
+  }
+
+  Future<String> ensureOfflineKey(int userId) async {
+    final file = await databaseFileForUser(userId);
+    return keyStore.getOrCreateKey(
+      userId: userId,
+      databaseExists: await file.exists(),
+    );
+  }
+
+  Future<String?> readOfflineKey(int userId) =>
+      keyStore.readExistingKey(userId: userId);
+
   final currentCollectionStore = DriftOfflineCollectionStore(
     databaseProvider.call,
   );
@@ -62,6 +87,7 @@ NativeOfflineStores? createOfflineStores() {
   final identityCaptureOutbox = DriftIdentityCaptureOutboxStore(
     databaseProvider.call,
   );
+  final fieldMessengerStore = DriftFieldMessengerStore(databaseProvider.call);
   final locationHistoryStore = DriftLocationHistoryStore(databaseProvider.call);
   final legacy = SecureOfflineCollectionStore(
     storage: FlutterSecureCollectionStorage(storage: secureStorage),
@@ -79,6 +105,9 @@ NativeOfflineStores? createOfflineStores() {
     submissionOutbox: submissionOutbox,
     mediaOutbox: mediaOutbox,
     identityCaptureOutbox: identityCaptureOutbox,
+    fieldMessengerStore: fieldMessengerStore,
+    ensureOfflineKey: ensureOfflineKey,
+    readOfflineKey: readOfflineKey,
     locationHistoryStore: locationHistoryStore,
   );
 }

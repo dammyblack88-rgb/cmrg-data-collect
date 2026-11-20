@@ -28,6 +28,9 @@ Future<void> main() async {
       mediaOutbox: offlineStores?.mediaOutbox,
       identityCaptureOutbox: offlineStores?.identityCaptureOutbox,
       locationHistoryStore: offlineStores?.locationHistoryStore,
+      ensureOfflineKey: offlineStores?.ensureOfflineKey,
+      readOfflineKey: offlineStores?.readOfflineKey,
+      fieldMessengerStore: offlineStores?.fieldMessengerStore,
     ),
   );
 }

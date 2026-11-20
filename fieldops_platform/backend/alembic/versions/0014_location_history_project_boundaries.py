@@ -56,7 +56,11 @@ def upgrade():
         )
         for name, column in additions:
             if name not in columns:
-                if name == "assignment_id" and "assignments" in tables:
+                if (
+                    name == "assignment_id"
+                    and "assignments" in tables
+                    and op.get_bind().dialect.name != "sqlite"
+                ):
                     column = sa.Column(
                         name,
                         sa.Integer(),

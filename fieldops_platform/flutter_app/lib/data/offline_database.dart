@@ -138,6 +138,29 @@ class CachedIdentityCaptures extends Table {
   Set<Column<Object>> get primaryKey => {userId, captureKey};
 }
 
+class CachedMessengerThreads extends Table {
+  IntColumn get userId => integer()();
+  IntColumn get threadId => integer()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId, threadId};
+}
+
+class CachedMessengerMessages extends Table {
+  IntColumn get userId => integer()();
+  IntColumn get threadId => integer()();
+  TextColumn get clientId => text()();
+  TextColumn get payload => text()();
+  BlobColumn get photoBytes => blob().nullable()();
+  TextColumn get photoMime => text().nullable()();
+  BoolColumn get pending => boolean().withDefault(const Constant(false))();
+  TextColumn get createdAt => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId, clientId};
+}
+
 @DriftDatabase(
   tables: [
     CachedAssignmentLists,
@@ -148,6 +171,8 @@ class CachedIdentityCaptures extends Table {
     CachedAudioRecordingChunks,
     CachedLocationHistory,
     CachedIdentityCaptures,
+    CachedMessengerThreads,
+    CachedMessengerMessages,
   ],
 )
 class OfflineDatabase extends _$OfflineDatabase {
@@ -157,7 +182,7 @@ class OfflineDatabase extends _$OfflineDatabase {
   }
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -169,6 +194,10 @@ class OfflineDatabase extends _$OfflineDatabase {
       if (from < 5) await migrator.createTable(cachedAudioRecordingChunks);
       if (from < 6) await migrator.createTable(cachedLocationHistory);
       if (from < 7) await migrator.createTable(cachedIdentityCaptures);
+      if (from < 8) {
+        await migrator.createTable(cachedMessengerThreads);
+        await migrator.createTable(cachedMessengerMessages);
+      }
     },
   );
 

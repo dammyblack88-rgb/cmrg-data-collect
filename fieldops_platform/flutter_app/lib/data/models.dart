@@ -7,6 +7,7 @@ class UserProfile {
     required this.department,
     required this.organizationName,
     this.trackingEnabled = false,
+    this.organizationId = 0,
   });
 
   final int id;
@@ -16,6 +17,7 @@ class UserProfile {
   final String department;
   final String organizationName;
   final bool trackingEnabled;
+  final int organizationId;
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     final organization = json['organization'];
@@ -31,6 +33,9 @@ class UserProfile {
       trackingEnabled: json['tracking_enabled'] is bool
           ? json['tracking_enabled'] as bool
           : false,
+      organizationId: organization is Map<String, dynamic>
+          ? organization['id'] as int? ?? 0
+          : 0,
     );
   }
 }

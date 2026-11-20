@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'interview_draft_store.dart';
 
@@ -9,6 +10,9 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import 'location_tracking.dart';
+import 'messenger_socket_stub.dart'
+    if (dart.library.io) 'messenger_socket_io.dart'
+    as messenger_socket;
 import 'models.dart';
 
 class MediaUploadReceipt {
@@ -169,6 +173,172 @@ class CmrgApi {
     return response
         .map((item) => Assignment.fromJson(_asMap(item, 'assignment')))
         .toList(growable: false);
+  }
+
+  Future<List<Map<String, dynamic>>> messengerThreads() async {
+    final response = await _request('GET', 'messenger/threads');
+    if (response is! List) {
+      throw const ApiException(
+        'The server returned an invalid dispatch thread list.',
+      );
+    }
+    return response
+        .map((item) => _asMap(item, 'dispatch thread'))
+        .toList(growable: false);
+  }
+
+  Future<List<Map<String, dynamic>>> messengerMessages(
+    int threadId, {
+    int? afterId,
+  }) async {
+    final suffix = afterId == null ? '' : '?after_id=$afterId';
+    final response = await _request(
+      'GET',
+      'messenger/threads/$threadId/messages$suffix',
+    );
+    if (response is! List) {
+      throw const ApiException(
+        'The server returned an invalid dispatch message list.',
+      );
+    }
+    return response
+        .map((item) => _asMap(item, 'dispatch message'))
+        .toList(growable: false);
+  }
+
+  Future<Map<String, dynamic>> sendMessengerMessage({
+    required int threadId,
+    required String clientId,
+    required String body,
+    List<int>? photoBytes,
+    String? photoMime,
+    double? latitude,
+    double? longitude,
+    int? submissionId,
+  }) async {
+    if (threadId <= 0 ||
+        !RegExp(r'^[A-Za-z0-9._:-]{8,100}$').hasMatch(clientId) ||
+        (submissionId != null && submissionId <= 0) ||
+        ((photoBytes == null) != (photoMime == null)) ||
+        (photoBytes != null &&
+            (photoBytes.isEmpty ||
+                photoBytes.length > 2 * 1024 * 1024 ||
+                !const {
+                  'image/jpeg',
+                  'image/png',
+                  'image/webp',
+                }.contains(photoMime))) ||
+        ((latitude == null) != (longitude == null)) ||
+        (latitude != null &&
+            (!latitude.isFinite ||
+                !longitude!.isFinite ||
+                latitude < -90 ||
+                latitude > 90 ||
+                longitude < -180 ||
+                longitude > 180)) ||
+        (body.trim().isEmpty &&
+            photoBytes == null &&
+            latitude == null &&
+            submissionId == null)) {
+      throw ArgumentError('Dispatch message content is invalid.');
+    }
+    final payload = <String, Object?>{'client_id': clientId, 'body': body};
+    if (photoBytes != null) {
+      payload['photo_base64'] = base64Encode(photoBytes);
+    }
+    if (photoMime != null) {
+      payload['photo_mime'] = photoMime;
+    }
+    if (latitude != null) {
+      payload['latitude'] = latitude;
+      payload['longitude'] = longitude;
+    }
+    if (submissionId != null) {
+      payload['submission_id'] = submissionId;
+    }
+    final response = _asMap(
+      await _request(
+        'POST',
+        'messenger/threads/$threadId/messages',
+        body: payload,
+      ),
+      'dispatch message receipt',
+    );
+    if (response['thread_id'] != threadId ||
+        response['client_id'] != clientId) {
+      throw const ApiException(
+        'The server returned a mismatched dispatch message receipt.',
+        statusCode: 409,
+      );
+    }
+    return response;
+  }
+
+  Future<void> markMessengerThreadRead(int threadId) async {
+    await _request('POST', 'messenger/threads/$threadId/read');
+  }
+
+  Future<Uint8List> messengerPhotoBytes(String path) async {
+    final uri = baseUri;
+    if (uri == null) throw ApiException(configurationMessage!);
+    if (!path.startsWith('/api/messenger/messages/')) {
+      throw ArgumentError.value(path, 'path', 'Expected a dispatch photo URL.');
+    }
+    final request = http.Request(
+      'GET',
+      uri.resolve(path.replaceFirst('/api/', '')),
+    )..headers['accept'] = 'image/jpeg,image/png,image/webp';
+    final token = await tokenStore.read();
+    if (token != null && token.isNotEmpty) {
+      request.headers['authorization'] = 'Bearer $token';
+    }
+    try {
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final decoded = _decodeResponse(response);
+        throw ApiException(
+          _errorMessage(decoded, response.body, response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      return response.bodyBytes;
+    } on TimeoutException {
+      throw const ApiException(
+        'The CMRG server did not respond in time.',
+        isConnectivityFailure: true,
+      );
+    } on http.ClientException catch (error) {
+      throw ApiException(
+        'Could not reach the CMRG server: ${error.message}',
+        isConnectivityFailure: true,
+      );
+    }
+  }
+
+  Future<messenger_socket.MessengerLiveConnection> connectMessengerLive(
+    int organizationId,
+  ) async {
+    if (organizationId <= 0) {
+      throw ArgumentError.value(
+        organizationId,
+        'organizationId',
+        'Must be a positive ID.',
+      );
+    }
+    final token = await tokenStore.read();
+    if (token == null || token.isEmpty) {
+      throw const ApiException('Sign in before opening dispatch messages.');
+    }
+    final connection = await messenger_socket.connectMessengerLive(
+      baseUri,
+      organizationId,
+      token,
+    );
+    if (connection == null) throw ApiException(configurationMessage!);
+    return connection;
   }
 
   Future<List<IdentityVerification>> identityVerifications() async {

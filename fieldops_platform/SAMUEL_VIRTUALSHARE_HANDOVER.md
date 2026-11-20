@@ -195,8 +195,11 @@ credentials only. Confirm ignore/tracked status again before transfer.
 - Leave `ODK_CENTRAL_*`, `SMS_WEBHOOK_URL`, and `TWILIO_*` empty unless the
   integrations are authorized, configured and tested.
 - Frontend `/api` is same-origin behind Nginx in Compose. Vite development
-  proxies API calls to local FastAPI on port 8000. CORS should list only the
-  exact browser origins needed; never use `*` in production.
+  proxies API and WebSocket calls to FastAPI on port 8000; the default target is
+  `127.0.0.1`. If the API must bind to a private LAN address for phone testing,
+  set `CMRG_DEV_API_PROXY_TARGET` to that API origin and leave `VITE_API_URL`
+  unset so browser session cookies remain same-origin. CORS should list only
+  the exact browser origins needed; never use `*` in production.
 
 ### Credential incident/action
 

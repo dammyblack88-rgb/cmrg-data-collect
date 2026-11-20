@@ -17,7 +17,11 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: int = Field(default=30, gt=0, le=300)
     secret_key: str = "replace-with-a-long-random-secret"
     owner_email: str = "Shellvijoe43@gmail.com"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = (
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173,"
+        "http://192.168.1.216:5173"
+    )
     public_app_url: str = ""
     registration_admin_email: str = ""
     smtp_host: str = ""

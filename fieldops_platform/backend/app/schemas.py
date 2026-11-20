@@ -316,6 +316,40 @@ class SubmissionIn(BaseModel):
         return self
 
 
+class MessengerDirectThreadIn(BaseModel):
+    project_id: int | None = Field(default=None, gt=0)
+    enumerator_id: int = Field(gt=0)
+
+
+class MessengerMessageIn(BaseModel):
+    client_id: str = Field(
+        min_length=8,
+        max_length=100,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    )
+    body: str = Field(default="", max_length=4000)
+    photo_base64: str | None = Field(default=None, max_length=2800000)
+    photo_mime: Literal["image/jpeg", "image/png", "image/webp"] | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    submission_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_attachments(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both GPS coordinates or neither")
+        if (self.photo_base64 is None) != (self.photo_mime is None):
+            raise ValueError("Photo data and image content type must be provided together")
+        if (
+            not self.body.strip()
+            and self.photo_base64 is None
+            and self.latitude is None
+            and self.submission_id is None
+        ):
+            raise ValueError("A message must include text, a photo, a GPS pin, or a submission reference")
+        return self
+
+
 class LocationIn(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
