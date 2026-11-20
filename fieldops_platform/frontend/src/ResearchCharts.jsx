@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
 import {
   Area,
   AreaChart,
@@ -143,6 +144,7 @@ export function NumericRelationshipChart({ result }) {
       </p>
     );
   }
+
   if (!data.length) return <p className="muted">No numeric response pairs to chart.</p>;
   return (
     <ChartFrame title="Binned numeric relationship (cells with fewer than five responses are hidden)">
@@ -156,6 +158,48 @@ export function NumericRelationshipChart({ result }) {
           <Scatter data={data} name="Aggregated response cells" fill={chartColors[4]} />
         </ScatterChart>
       </ResponsiveContainer>
+    </ChartFrame>
+  );
+}
+
+export function GeographicVisualization({ result }) {
+  const points = Array.isArray(result?.points) ? result.points : [];
+  if (result?.privacy_suppressed) {
+    return (
+      <p className="muted">
+        Fewer than 20 located submissions match these filters. Coordinates are suppressed to protect respondent privacy.
+      </p>
+    );
+  }
+  if (!points.length) {
+    return <p className="muted">No located response grid cells match these filters.</p>;
+  }
+  const center = [
+    points.reduce((total, point) => total + point.latitude, 0) / points.length,
+    points.reduce((total, point) => total + point.longitude, 0) / points.length,
+  ];
+  return (
+    <ChartFrame title="Privacy-binned submission locations">
+      <MapContainer center={center} zoom={6} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
+        <TileLayer
+          attribution="&copy; OpenStreetMap contributors"
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        {points.map((point, index) => (
+          <CircleMarker
+            key={`${point.latitude}-${point.longitude}-${index}`}
+            center={[point.latitude, point.longitude]}
+            radius={8 + Math.min(18, Math.sqrt(point.count) * 2)}
+            pathOptions={{ color: '#2457a6', fillColor: '#2457a6', fillOpacity: 0.45 }}
+          >
+            <Popup>
+              <strong>{point.count} submissions</strong>
+              <br />
+              Aggregate grid center
+            </Popup>
+          </CircleMarker>
+        ))}
+      </MapContainer>
     </ChartFrame>
   );
 }

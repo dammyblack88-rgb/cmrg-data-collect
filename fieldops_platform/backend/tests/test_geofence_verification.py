@@ -1361,6 +1361,77 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(numeric_result["maximum"], max(scores))
         self.assertEqual(sum(bucket["count"] for bucket in numeric_result["histogram_bins"]), len(scores))
 
+    def test_geographic_analysis_returns_privacy_binned_api_submissions(self):
+        schema = {
+            "fields": [{"name": "response", "label": "Response", "type": "text"}],
+            "groups": [],
+        }
+        with SessionLocal() as db:
+            form = Form(
+                organization_id=self.organization_id,
+                title="Geographic analytics survey",
+                schema=schema,
+                geofence_enabled=False,
+            )
+            db.add(form)
+            db.flush()
+            version = FormVersion(
+                form_id=form.id,
+                version_number=1,
+                title=form.title,
+                schema=schema,
+                created_by=self.admin_id,
+            )
+            db.add(version)
+            db.commit()
+            form_id = form.id
+            version_id = version.id
+
+        for index in range(24):
+            latitude = 6.5001 if index < 16 else 6.7001
+            longitude = 3.4001 if index < 16 else 3.6001
+            response = self.client.post(
+                "/api/submissions",
+                json=self._payload(
+                    form_id=form_id,
+                    form_version_id=version_id,
+                    answers={"response": f"record-{index}"},
+                    latitude=latitude,
+                    longitude=longitude,
+                ),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        response = self.client.get(
+            "/api/analysis/geographic",
+            params={
+                "form_id": form_id,
+                "version_id": version_id,
+                "grid_degrees": 0.1,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertFalse(result["privacy_suppressed"])
+        self.assertEqual(result["located_count"], 24)
+        self.assertEqual(sorted(point["count"] for point in result["points"]), [8, 16])
+        self.assertTrue(all(-90 <= point["latitude"] <= 90 for point in result["points"]))
+        self.assertTrue(all(-180 <= point["longitude"] <= 180 for point in result["points"]))
+
+        small_cohort = self.client.get(
+            "/api/analysis/geographic",
+            params={
+                "form_id": form_id,
+                "version_id": version_id,
+                "grid_degrees": 0.1,
+                "date_from": "2000-01-01",
+                "date_to": "2000-01-01",
+            },
+        )
+        self.assertEqual(small_cohort.status_code, 200, small_cohort.text)
+        self.assertEqual(small_cohort.json()["located_count"], 0)
+
     def test_choice_crosstab_uses_scoped_versioned_submission_data(self):
         forbidden = self.client.get(
             "/api/analysis/crosstab",

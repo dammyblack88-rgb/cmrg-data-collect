@@ -4,7 +4,7 @@ Updated: 2026-11-20
 
 ## Research analytics and reporting increment — 20 November 2026
 
-- Backend full suite: **118 passed, 44 subtests passed**. One upstream
+- Backend full suite: **119 passed, 44 subtests passed**. One upstream
   Starlette/AnyIO deprecation warning remains.
 - React: **59 tests passed** and production Vite build passed. Vite warns that
   the main JavaScript chunk exceeds 500 kB; production bundle splitting or
@@ -16,13 +16,17 @@ Updated: 2026-11-20
 - The Analysis Centre now offers version/project/review/date-scoped frequency
   bars/pie/doughnut, cross-tab grouped/stacked charts and pivot tables,
   numeric summaries/histograms, privacy-binned numeric scatter plots, and
-  aggregate PDF/CSV reports. Project fieldwork charts use API-returned
+  privacy-binned geographic maps, and aggregate PDF/CSV reports. Project fieldwork charts use API-returned
   submission, review, quality-flag and enumerator-target aggregates.
+- Geographic analysis uses 0.1-degree aggregate grid cells, suppresses cohorts
+  below 20 located submissions, and suppresses individual cells below five.
+  A synthetic API-workflow test verifies real submitted coordinates are binned
+  and counted against the stored submissions.
 - Recharts, jsPDF and jsPDF-AutoTable are integrated at the previously
   reviewed MIT-licensed versions. Existing raw submission CSV/XLSX/JSON and
   GeoJSON exports remain separate from the new aggregate analysis reports.
 - Not delivered in this increment: aggregate XLSX reports, a custom report
-  builder, broad statistics/free-text analysis, map-based analysis/choropleths,
+  builder, broad statistics/free-text analysis, administrative choropleths,
   PostgreSQL performance/permission acceptance, or a full authenticated UI
   workflow. Scatter cohorts below 20 and cells below five are suppressed.
 - No production database, migration, deployment, Docker service, respondent

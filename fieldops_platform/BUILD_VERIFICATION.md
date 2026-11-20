@@ -2,7 +2,7 @@
 
 ## Research analytics and reporting increment — 20 November 2026
 
-- Backend: `python -m pytest -q` — **118 passed, 44 subtests passed**.
+- Backend: `python -m pytest -q` — **119 passed, 44 subtests passed**.
   Includes a synthetic submission-API workflow that reconciles frequency,
   cross-tab and numeric analysis results against persisted SQLite rows.
 - React: `npm.cmd test` — **59 passed**, including aggregate CSV safety and PDF

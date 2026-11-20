@@ -5272,6 +5272,110 @@ def analyze_numeric_relationship(
     }
 
 
+@app.get("/api/analysis/geographic")
+def analyze_geographic(
+    form_id: int,
+    version_id: int | None = None,
+    project_id: int | None = None,
+    grid_degrees: float = 0.1,
+    review_status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user: User = Depends(require_data_access),
+    db: Session = Depends(get_db),
+):
+    import math
+
+    if not 0.01 <= grid_degrees <= 1.0:
+        raise HTTPException(422, "Geographic grid size must be between 0.01 and 1.0 degrees")
+    form, selected_version, _, query = _analysis_context(
+        form_id, project_id, version_id, review_status, date_from, date_to, user, db,
+    )
+    selected_version_id = selected_version.id if selected_version else None
+
+    coordinate_pairs = []
+    total_submissions = 0
+    excluded_version_count = 0
+    missing_count = 0
+    invalid_coordinate_count = 0
+    for submission in query.order_by(Submission.id.asc()).yield_per(500):
+        if submission.form_version_id != selected_version_id:
+            excluded_version_count += 1
+            continue
+        total_submissions += 1
+        latitude = submission.latitude
+        longitude = submission.longitude
+        if latitude is None or longitude is None:
+            missing_count += 1
+            continue
+        try:
+            lat = float(latitude)
+            lon = float(longitude)
+        except (TypeError, ValueError, OverflowError):
+            invalid_coordinate_count += 1
+            continue
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            invalid_coordinate_count += 1
+            continue
+        coordinate_pairs.append((lat, lon))
+        if len(coordinate_pairs) > 100000:
+            raise HTTPException(
+                422,
+                "Geographic analysis is limited to 100,000 located submissions.",
+            )
+
+    privacy_suppressed = len(coordinate_pairs) < 20
+    cells = {}
+    suppressed_cell_count = 0
+    if coordinate_pairs and not privacy_suppressed:
+        for lat, lon in coordinate_pairs:
+            lat_index = math.floor(lat / grid_degrees)
+            lon_index = math.floor(lon / grid_degrees)
+            cell = cells.setdefault((lat_index, lon_index), [0, 0.0, 0.0])
+            cell[0] += 1
+            cell[1] += lat
+            cell[2] += lon
+
+    points = []
+    if not privacy_suppressed:
+        for (lat_index, lon_index), (count, lat_total, lon_total) in sorted(cells.items()):
+            if count < 5:
+                suppressed_cell_count += 1
+                continue
+            points.append({
+                "latitude": round(lat_total / count, 6),
+                "longitude": round(lon_total / count, 6),
+                "count": count,
+            })
+
+    write_audit(
+        db, user, "analysis.geographic.generated", "form", form.id,
+        {
+            "project_id": project_id,
+            "version_id": selected_version_id,
+            "grid_degrees": grid_degrees,
+            "located_count": len(coordinate_pairs),
+            "privacy_suppressed": privacy_suppressed,
+            "suppressed_cell_count": suppressed_cell_count,
+        },
+    )
+    db.commit()
+    return {
+        "form_id": form.id,
+        "version_id": selected_version_id,
+        "version_number": selected_version.version_number if selected_version else None,
+        "grid_degrees": grid_degrees,
+        "total_submissions": total_submissions,
+        "located_count": len(coordinate_pairs),
+        "missing_count": missing_count,
+        "invalid_coordinate_count": invalid_coordinate_count,
+        "excluded_version_count": excluded_version_count,
+        "privacy_suppressed": privacy_suppressed,
+        "suppressed_cell_count": suppressed_cell_count,
+        "points": points,
+    }
+
+
 @app.post("/api/admin/backup")
 def create_backup(user: User = Depends(require_platform_backup_access), db: Session = Depends(get_db)):
     key_text = os.getenv("BACKUP_ENCRYPTION_KEY")

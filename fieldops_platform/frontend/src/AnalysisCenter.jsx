@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CrossTabVisualization,
   FrequencyVisualization,
+  GeographicVisualization,
   NumericHistogram,
   NumericRelationshipChart,
 } from './ResearchCharts.jsx';
@@ -30,6 +31,7 @@ export default function AnalysisCenter({ api, setError }) {
   const [crossTabResult, setCrossTabResult] = useState(null);
   const [numericResult, setNumericResult] = useState(null);
   const [relationshipResult, setRelationshipResult] = useState(null);
+  const [geographicResult, setGeographicResult] = useState(null);
   const [frequencyChartType, setFrequencyChartType] = useState('bar');
   const [crossTabChartType, setCrossTabChartType] = useState('table');
   const [loading, setLoading] = useState(true);
@@ -230,6 +232,33 @@ export default function AnalysisCenter({ api, setError }) {
     }
   };
 
+  const runGeographic = async () => {
+    if (!formId || !versionId) return;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError('Analysis start date must not be after end date.');
+      return;
+    }
+    const query = new URLSearchParams({
+      form_id: formId,
+      version_id: versionId,
+      grid_degrees: '0.1',
+    });
+    if (projectId) query.set('project_id', projectId);
+    if (reviewStatus) query.set('review_status', reviewStatus);
+    if (dateFrom) query.set('date_from', dateFrom);
+    if (dateTo) query.set('date_to', dateTo);
+    setAnalyzing(true);
+    try {
+      setGeographicResult(
+        await apiRef.current(`/api/analysis/geographic?${query.toString()}`),
+      );
+    } catch (error) {
+      setError(`Could not analyze submission locations: ${error.message}`);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
   const downloadPdf = async (kind, data) => {
     try {
       const report = buildAnalysisReport(kind, data, {
@@ -322,6 +351,7 @@ export default function AnalysisCenter({ api, setError }) {
               setCrossTabResult(null);
               setNumericResult(null);
               setRelationshipResult(null);
+              setGeographicResult(null);
             }}
             disabled={loading}
           >
@@ -751,6 +781,28 @@ export default function AnalysisCenter({ api, setError }) {
           <button className="secondary" onClick={() => downloadCsv('relationship', relationshipResult)}>
             Download aggregate CSV report
           </button>
+        </div>
+      )}
+      <hr />
+      <h4>Geographic submission analysis</h4>
+      <p className="muted">
+        Coordinates are grouped into 0.1-degree grid cells. The map and exports show only aggregate cells with at least five submissions; cohorts below 20 located submissions are suppressed.
+      </p>
+      <button
+        className="secondary"
+        onClick={runGeographic}
+        disabled={loading || loadingVersions || analyzing || !formId || !versionId}
+      >
+        {analyzing ? 'Analyzing…' : 'Generate geographic grid'}
+      </button>
+      {geographicResult && (
+        <div className="analysis-results" aria-live="polite">
+          <p>
+            {geographicResult.privacy_suppressed
+              ? 'Fewer than 20 located submissions; aggregate coordinates are suppressed.'
+              : `${geographicResult.located_count} located submissions · ${geographicResult.missing_count} missing coordinates · ${geographicResult.invalid_coordinate_count} invalid coordinates`}
+          </p>
+          <GeographicVisualization result={geographicResult} />
         </div>
       )}
     </section>
