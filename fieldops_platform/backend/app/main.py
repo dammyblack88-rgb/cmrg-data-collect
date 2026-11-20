@@ -20,6 +20,15 @@ from .security import hash_password, verify_password, make_token, current_user, 
 from .country_access import audit_country_access_bypass, audit_country_access_exception_use, country_access_decision, country_is_allowed, enforce_country_access, record_country_access_denial, verified_request_country
 from .xlsform import parse_upload
 from .xlsform_export import build_xlsform, XLSFormExportError
+from .import_service import (
+    ALIASES as IMPORT_COLUMN_ALIASES,
+    ImportFileError,
+    MAX_IMPORT_BYTES,
+    normalize_import_header,
+    parse_import_file,
+    prepare_import_rows,
+    safe_import_title,
+)
 from .verification import check_circular_geofence, point_in_geojson_boundary, validate_geojson_boundary
 from .backup_crypto import decode_backup_key
 from .backup_service import BackupError, create_encrypted_backup
@@ -205,6 +214,11 @@ def require_questionnaire_reviewer(user: User = Depends(current_user)) -> User:
 def require_data_access(user: User = Depends(current_user)) -> User:
     if user.role not in ("data_analyst", "supervisor", "research_manager", "org_admin", "platform_admin", "super_admin"):
         raise HTTPException(403, "Data access permission required")
+    return user
+
+def require_data_import(user: User = Depends(current_user)) -> User:
+    if user.role not in ("data_analyst", "research_manager", "org_admin", "platform_admin", "super_admin"):
+        raise HTTPException(403, "Data import permission required")
     return user
 
 def _supervisor_project_ids(user: User, db: Session):
@@ -1316,6 +1330,31 @@ def _project_data_access(project: Project, user: User, db: Session) -> bool:
         return True
     return _project_member_access(project, user, db)
 
+def _imported_answer_value(answers: dict, category: str) -> str:
+    if not isinstance(answers, dict):
+        return ""
+    normalized_answers = {
+        normalize_import_header(str(key)): value
+        for key, value in answers.items()
+    }
+    for alias in IMPORT_COLUMN_ALIASES.get(category, ()):
+        value = normalized_answers.get(alias)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            return str(value)
+    return ""
+
+
+def _submission_source_metadata(answers: dict) -> dict:
+    return {
+        "source_interviewer_name": _imported_answer_value(answers, "interviewer"),
+        "source_username": _imported_answer_value(answers, "username"),
+        "outlet_code": _imported_answer_value(answers, "outlet_code"),
+        "state": _imported_answer_value(answers, "state"),
+        "region": _imported_answer_value(answers, "region"),
+    }
+
 _MESSENGER_STAFF_ROLES = {
     "supervisor", "research_manager", "situation_room_officer",
     "org_admin", "platform_admin", "super_admin",
@@ -2195,11 +2234,23 @@ def validate_form_schema(
 
 
 @app.get("/api/forms")
-def list_forms(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_forms(
+    include_imported: bool = False,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     forms = db.query(Form).filter_by(
         organization_id=user.organization_id,
         active=True,
     ).all()
+    if not include_imported or user.role == "enumerator":
+        forms = [
+            form for form in forms
+            if not (
+                isinstance(form.schema, dict)
+                and form.schema.get("data_import_only") is True
+            )
+        ]
     if user.role == "supervisor":
         forms = [form for form in forms if _form_project_access(form, user, db)]
     return form_data_for_forms(forms, user, db)
@@ -4293,6 +4344,7 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
         form = forms_by_id.get(row.form_id)
         version = versions_by_id.get(row.form_version_id)
         assignment = assignments_by_id.get(row.assignment_id)
+        source_metadata = _submission_source_metadata(row.answers)
         project_id = (
             assignment.project_id if assignment
             else (form.project_id if form else None)
@@ -4304,7 +4356,16 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
             "project_id": project_id,
             "project_name": project.name if project else "Unassigned",
             "enumerator_id": row.enumerator_id,
-            "enumerator_name": people_by_id[row.enumerator_id].full_name if row.enumerator_id in people_by_id else "Unknown",
+            "enumerator_name": source_metadata["source_interviewer_name"] or (
+                people_by_id[row.enumerator_id].full_name
+                if row.enumerator_id in people_by_id else "Unknown"
+            ),
+            **source_metadata,
+            "can_message_enumerator": (
+                row.enumerator_id != user.id
+                and row.enumerator_id in people_by_id
+                and people_by_id[row.enumerator_id].role == "enumerator"
+            ),
             "assignment_id": row.assignment_id,
             "assignment_issued_at": _iso_timestamp(assignment.created_at) if assignment else None,
             "submitted_at": _iso_timestamp(row.submitted_at),
@@ -4468,22 +4529,30 @@ def situation_room_map_data(
                 Form.project_id == project.id,
             ),
         ))
-    interviews = [{
-        "id": submission.id,
-        "project_id": assignment.project_id if assignment else form.project_id,
-        "form_id": form.id,
-        "enumerator_id": person.id,
-        "enumerator_name": person.full_name,
-        "form_title": form.title,
-        "latitude": submission.latitude,
-        "longitude": submission.longitude,
-        "accuracy": submission.gps_accuracy,
-        "captured_at": _iso_timestamp(submission.gps_captured_at),
-        "submitted_at": _iso_timestamp(submission.submitted_at),
-        "review_status": submission.review_status,
-    } for submission, form, person, assignment in submission_query.order_by(
+    interviews = []
+    for submission, form, person, assignment in submission_query.order_by(
         Submission.submitted_at.desc(),
-    ).limit(500).all()]
+    ).limit(500).all():
+        source_metadata = _submission_source_metadata(submission.answers)
+        interviews.append({
+            "id": submission.id,
+            "project_id": assignment.project_id if assignment else form.project_id,
+            "form_id": form.id,
+            "enumerator_id": person.id,
+            "enumerator_name": source_metadata["source_interviewer_name"] or person.full_name,
+            **source_metadata,
+            "can_message_enumerator": (
+                person.id != user.id and person.role == "enumerator"
+            ),
+            "form_title": form.title,
+            "latitude": submission.latitude,
+            "longitude": submission.longitude,
+            "accuracy": submission.gps_accuracy,
+            "captured_at": _iso_timestamp(submission.gps_captured_at),
+            "submitted_at": _iso_timestamp(submission.submitted_at),
+            "quality_flags": submission.quality_flags or [],
+            "review_status": submission.review_status,
+        })
 
     boundaries = [{
         "project_id": item.id,
@@ -5989,6 +6058,16 @@ def analyze_executive_summary(
     duplicate_pattern_count = 0
     geofence_miss_count = 0
     audio_qc_alert_count = 0
+    gps_accuracy_alert_count = 0
+    clustered_coordinate_count = 0
+    missing_audio_submission_count = 0
+    unverified_username_count = 0
+    malformed_interviewer_count = 0
+    region_counts = {}
+    state_counts = {}
+    outlet_type_counts = {"Retailer": 0, "Distributor": 0}
+    audio_fields_seen = set()
+    audio_fields_populated = set()
     submission_count = 0
     now = datetime.now(timezone.utc)
     start_day = now.date() - timedelta(days=13)
@@ -6027,6 +6106,15 @@ def analyze_executive_summary(
         } if isinstance(raw_flags, list) else set()
         for flag in flags:
             quality_counts[flag] = quality_counts.get(flag, 0) + 1
+        gps_accuracy_alert_count += "gps_accuracy_over_policy_limit" in flags
+        clustered_coordinate_count += "clustered_gps_coordinates" in flags
+        missing_audio_submission_count += any(
+            flag.startswith("missing_audio_reference_") for flag in flags
+        )
+        unverified_username_count += "unverified_import_username" in flags
+        malformed_interviewer_count += bool(
+            {"malformed_interviewer_entry", "missing_interviewer_name"} & flags
+        )
         short_interview_count += "short_interview_duration" in flags
         duplicate_pattern_count += "repeated_answer_pattern" in flags
         geofence_miss_count += (
@@ -6038,6 +6126,25 @@ def analyze_executive_summary(
             status == "needs_correction"
             and ("audio" in review_note or "recording" in review_note)
         )
+        region = _imported_answer_value(submission.answers, "region")
+        if region:
+            region_counts[region] = region_counts.get(region, 0) + 1
+        state = _imported_answer_value(submission.answers, "state")
+        if state:
+            state = state.upper()
+            state_counts[state] = state_counts.get(state, 0) + 1
+        outlet_code = _imported_answer_value(submission.answers, "outlet_code").upper()
+        if outlet_code.startswith("R-"):
+            outlet_type_counts["Retailer"] += 1
+        elif outlet_code.startswith("D-"):
+            outlet_type_counts["Distributor"] += 1
+        if isinstance(submission.answers, dict):
+            for key, value in submission.answers.items():
+                normalized_key = normalize_import_header(str(key))
+                if any(token in normalized_key for token in ("audio", "recording", "voice")):
+                    audio_fields_seen.add(normalized_key)
+                    if value is not None and str(value).strip():
+                        audio_fields_populated.add(normalized_key)
 
     scoped_submission_ids = query.with_entities(Submission.id).subquery()
     audio_attachment_count = db.query(func.count(MediaAsset.id)).join(
@@ -6064,6 +6171,22 @@ def analyze_executive_summary(
         f"{len(enumerator_ids)} enumerator(s); {approved_count} are approved "
         f"({approved_percent}% of the filtered total)."
     )
+    if region_counts:
+        regional_summary = ", ".join(
+            f"{region} ({count})"
+            for region, count in sorted(
+                region_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )[:5]
+        )
+        summary_text += f" Regional coverage: {regional_summary}."
+    outlet_summary = [
+        f"{label.lower()}s ({count})"
+        for label, count in outlet_type_counts.items()
+        if count
+    ]
+    if outlet_summary:
+        summary_text += f" Outlet mix: {', '.join(outlet_summary)}."
     findings = []
     if short_interview_count:
         findings.append(
@@ -6080,6 +6203,33 @@ def analyze_executive_summary(
     if audio_qc_alert_count:
         findings.append(
             f"{audio_qc_alert_count} correction request(s) mention audio or recording quality."
+        )
+    if gps_accuracy_alert_count:
+        findings.append(
+            f"{gps_accuracy_alert_count} submission(s) exceed the {settings.gps_max_accuracy_meters:g} m GPS accuracy policy limit."
+        )
+    if clustered_coordinate_count:
+        findings.append(
+            f"{clustered_coordinate_count} submission(s) share a clustered GPS coordinate."
+        )
+    if missing_audio_submission_count:
+        findings.append(
+            f"{missing_audio_submission_count} submission(s) have at least one missing audio reference."
+        )
+    if unverified_username_count:
+        findings.append(
+            f"{unverified_username_count} imported submission(s) use a username marked not yet authenticated."
+        )
+    if malformed_interviewer_count:
+        findings.append(
+            f"{malformed_interviewer_count} submission(s) have a missing or malformed interviewer name/phone entry."
+        )
+    unpopulated_audio_fields = sorted(audio_fields_seen - audio_fields_populated)
+    if unpopulated_audio_fields:
+        findings.append(
+            "No values were supplied for audio reference field(s) "
+            + ", ".join(unpopulated_audio_fields)
+            + "; the source cannot distinguish intentionally optional audio from omitted references."
         )
     if not submission_count:
         summary_text = "No submissions match this project and the selected filters."
@@ -6111,6 +6261,31 @@ def analyze_executive_summary(
         "short_interview_count": short_interview_count,
         "duplicate_pattern_count": duplicate_pattern_count,
         "geofence_miss_count": geofence_miss_count,
+        "gps_accuracy_alert_count": gps_accuracy_alert_count,
+        "clustered_coordinate_count": clustered_coordinate_count,
+        "missing_audio_submission_count": missing_audio_submission_count,
+        "unverified_username_count": unverified_username_count,
+        "malformed_interviewer_count": malformed_interviewer_count,
+        "unpopulated_audio_fields": unpopulated_audio_fields,
+        "regional_distribution": [
+            {"label": region, "count": count}
+            for region, count in sorted(
+                region_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        ],
+        "state_distribution": [
+            {"label": state, "count": count}
+            for state, count in sorted(
+                state_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        ],
+        "outlet_type_counts": [
+            {"label": label, "count": count}
+            for label, count in outlet_type_counts.items()
+            if count
+        ],
         "review_status_counts": [
             {"status": status, "count": count}
             for status, count in sorted(review_counts.items())
@@ -6829,6 +7004,195 @@ def download_backup(filename: str, user: User = Depends(require_platform_backup_
     if not os.path.isfile(path):
         raise HTTPException(404, "Backup not found")
     return FileResponse(path, filename=filename, media_type="application/octet-stream")
+
+@app.post("/api/projects/{project_id}/submissions/import")
+async def import_project_submissions(
+    project_id: int,
+    file: UploadFile = File(...),
+    user: User = Depends(require_data_import),
+    db: Session = Depends(get_db),
+):
+    project = db.query(Project).filter_by(
+        id=project_id,
+        organization_id=user.organization_id,
+    ).first()
+    if project is None or not _project_data_access(project, user, db):
+        raise HTTPException(404, "Project not found")
+
+    payload = await file.read(MAX_IMPORT_BYTES + 1)
+    if len(payload) > MAX_IMPORT_BYTES:
+        raise HTTPException(413, "CSV and Excel imports must be 20 MB or smaller.")
+    try:
+        headers, parsed_rows = parse_import_file(file.filename or "", payload)
+        schema, prepared_rows, mapped_columns, scrubbed_count = prepare_import_rows(
+            headers,
+            parsed_rows,
+            project.id,
+            settings.gps_max_accuracy_meters,
+        )
+    except ImportFileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    instance_ids = [row.instance_id for row in prepared_rows]
+    existing_rows = []
+    for offset in range(0, len(instance_ids), 500):
+        existing_rows.extend(db.query(
+            Submission.instance_id, Submission.form_id,
+        ).filter(
+            Submission.organization_id == user.organization_id,
+            Submission.instance_id.in_(instance_ids[offset:offset + 500]),
+        ).all())
+    existing_ids = {row.instance_id for row in existing_rows}
+    new_rows = [
+        row for row in prepared_rows
+        if row.instance_id not in existing_ids
+    ]
+    duplicate_count = len(prepared_rows) - len(new_rows)
+
+    if not new_rows:
+        write_audit(
+            db, user, "submission.imported", "project", project.id,
+            {
+                "imported_count": 0,
+                "duplicate_count": duplicate_count,
+                "source_sha256": hashlib.sha256(payload).hexdigest(),
+            },
+        )
+        db.commit()
+        return {
+            "project_id": project.id,
+            "form_id": existing_rows[0].form_id if existing_rows else None,
+            "imported_count": 0,
+            "duplicate_count": duplicate_count,
+            "aligned_row_count": sum(row.alignment_repaired for row in parsed_rows),
+            "scrubbed_reference_count": scrubbed_count,
+            "mapped_columns": mapped_columns,
+            "quality_flag_counts": [],
+            "warnings": ["All supplied rows were already imported; no records were changed."],
+        }
+
+    source_digest = hashlib.sha256(payload).hexdigest()
+    form_title = (
+        f"Import: {safe_import_title(file.filename or '')} ({source_digest[:8]})"
+    )[:240]
+    schema["title"] = form_title
+    schema["data_import_only"] = True
+    form = Form(
+        organization_id=user.organization_id,
+        title=form_title,
+        schema=schema,
+        project_id=project.id,
+        active=True,
+    )
+    db.add(form)
+    db.flush()
+    version = FormVersion(
+        form_id=form.id,
+        version_number=1,
+        title=form_title,
+        schema=schema,
+        created_by=user.id,
+    )
+    db.add(version)
+    db.flush()
+
+    imported_submissions = []
+    for row in new_rows:
+        imported_submissions.append(Submission(
+            organization_id=user.organization_id,
+            form_id=form.id,
+            form_version_id=version.id,
+            enumerator_id=user.id,
+            instance_id=row.instance_id,
+            answers=row.answers,
+            latitude=row.latitude,
+            longitude=row.longitude,
+            gps_accuracy=row.gps_accuracy,
+            duration_seconds=row.duration_seconds,
+            device_started_at=row.device_started_at,
+            device_finished_at=row.device_finished_at,
+            device_submitted_at=row.submitted_at,
+            elapsed_duration_seconds=row.duration_seconds,
+            quality_flags=row.quality_flags,
+            submitted_at=row.submitted_at,
+            review_status="needs_correction" if row.quality_flags else "pending",
+        ))
+    db.add_all(imported_submissions)
+    db.flush()
+
+    quality_counts = {}
+    for row in new_rows:
+        for flag in row.quality_flags:
+            quality_counts[flag] = quality_counts.get(flag, 0) + 1
+    write_audit(
+        db, user, "submission.imported", "project", project.id,
+        {
+            "form_id": form.id,
+            "imported_count": len(new_rows),
+            "duplicate_count": duplicate_count,
+            "source_sha256": source_digest,
+            "aligned_row_count": sum(row.alignment_repaired for row in parsed_rows),
+            "scrubbed_reference_count": scrubbed_count,
+            "quality_flag_counts": quality_counts,
+        },
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "One or more imported instance identifiers already exist; refresh the project and retry.",
+        ) from exc
+    await broadcast(user.organization_id, {
+        "type": "submissions_imported",
+        "project_id": project.id,
+        "count": len(new_rows),
+    })
+
+    warnings = []
+    aligned_count = sum(row.alignment_repaired for row in parsed_rows)
+    if aligned_count:
+        warnings.append(
+            f"{aligned_count} row(s) had omitted blank columns that were aligned using validated GPS and outlet-code fields."
+        )
+    if scrubbed_count:
+        warnings.append(
+            f"{scrubbed_count} external SurveyCTO reference(s) were replaced with local demo paths; no audio binaries were included."
+        )
+    audio_fields = [
+        field["name"] for field in schema["fields"]
+        if any(token in field["name"] for token in ("audio", "recording", "voice"))
+    ]
+    unpopulated_audio_fields = [
+        key for key in audio_fields
+        if not any(str(row.answers.get(key, "")).strip() for row in new_rows)
+    ]
+    if unpopulated_audio_fields:
+        warnings.append(
+            "No audio references were present in these column(s): "
+            + ", ".join(unpopulated_audio_fields)
+            + "; the source file cannot distinguish intentionally optional audio from missing audio."
+        )
+    if audio_fields:
+        warnings.append(
+            "Audio references are not playable attachments unless the corresponding media files are uploaded separately."
+        )
+    return {
+        "project_id": project.id,
+        "form_id": form.id,
+        "form_title": form.title,
+        "imported_count": len(new_rows),
+        "duplicate_count": duplicate_count,
+        "aligned_row_count": aligned_count,
+        "scrubbed_reference_count": scrubbed_count,
+        "mapped_columns": mapped_columns,
+        "quality_flag_counts": [
+            {"flag": flag, "count": count}
+            for flag, count in sorted(quality_counts.items())
+        ],
+        "warnings": warnings,
+    }
 
 @app.get("/api/submissions/export.xlsx")
 def export_xlsx(

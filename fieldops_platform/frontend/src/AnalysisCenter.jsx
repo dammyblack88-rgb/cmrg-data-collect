@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CrossTabVisualization,
+  ExecutiveSummaryCharts,
   FrequencyVisualization,
   GeographicVisualization,
   NumericHistogram,
@@ -45,7 +46,7 @@ export default function AnalysisCenter({ api, setError }) {
     let active = true;
     Promise.all([
       apiRef.current('/api/projects?offset=0&limit=100'),
-      apiRef.current('/api/forms'),
+      apiRef.current('/api/forms?include_imported=true'),
     ]).then(([projectPage, formList]) => {
       if (!active) return;
       setProjects(projectPage.items || []);
@@ -556,6 +557,12 @@ export default function AnalysisCenter({ api, setError }) {
                 <li key={`${index}-${finding}`}>{finding}</li>
               ))}
             </ul>
+            <p>
+              State coverage: {(executiveSummary.state_distribution || [])
+                .map(item => `${item.label} (${item.count})`)
+                .join(' · ') || 'No state values mapped'}
+            </p>
+            <ExecutiveSummaryCharts summary={executiveSummary} />
             <h5>Daily review-status cross-tabulation (UTC, last 14 days)</h5>
             <div style={{ overflowX: 'auto' }}>
               <table>

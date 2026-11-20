@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 const PAGE_SIZE = 100;
 
-export default function ExportCenter({ api, download, setError }) {
+export default function ExportCenter({
+  api,
+  download,
+  setError,
+  setNotice = () => {},
+  canImport = false,
+  onImported = () => {},
+}) {
   const apiRef = useRef(api);
   apiRef.current = api;
   const [projects, setProjects] = useState([]);
@@ -15,12 +22,14 @@ export default function ExportCenter({ api, download, setError }) {
   const [dateTo, setDateTo] = useState('');
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [loadingMoreProjects, setLoadingMoreProjects] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [importResult, setImportResult] = useState(null);
 
   useEffect(() => {
     let active = true;
     Promise.all([
       apiRef.current(`/api/projects?offset=0&limit=${PAGE_SIZE}`),
-      apiRef.current('/api/forms'),
+      apiRef.current('/api/forms?include_imported=true'),
     ]).then(([projectPage, formList]) => {
       if (!active) return;
       setProjects(projectPage.items || []);
@@ -69,6 +78,46 @@ export default function ExportCenter({ api, download, setError }) {
     const queryString = query.toString();
     const suffix = queryString ? `?${queryString}` : '';
     await download(`/api/submissions/export.${format}${suffix}`);
+  };
+
+  const importData = async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImportResult(null);
+    try {
+      if (!canImport) throw new Error('Data import permission is required.');
+      if (!projectId) throw new Error('Choose a project before importing submissions.');
+      if (file.size > 20 * 1024 * 1024) {
+        throw new Error('CSV and Excel imports must be 20 MB or smaller.');
+      }
+      if (!/\.(csv|xlsx)$/i.test(file.name)) {
+        throw new Error('Choose a .csv or .xlsx submission file.');
+      }
+      setUploading(true);
+      const body = new FormData();
+      body.append('file', file);
+      const result = await apiRef.current(
+        `/api/projects/${projectId}/submissions/import`,
+        { method: 'POST', body },
+      );
+      setImportResult(result);
+      if (result.imported_count) {
+        setNotice(
+          `Imported ${result.imported_count} submission(s) into ${
+            projects.find(project => String(project.id) === projectId)?.name
+              || `Project #${projectId}`
+          }.`,
+        );
+        onImported();
+      } else {
+        setNotice('No new rows were imported; this file was already loaded.');
+      }
+    } catch (error) {
+      setError(`Could not import submission data: ${error.message}`);
+    } finally {
+      setUploading(false);
+      event.target.value = '';
+    }
   };
 
   return (
@@ -160,6 +209,59 @@ export default function ExportCenter({ api, download, setError }) {
         >
           Download questionnaire codebook
         </button>
+      )}
+      {canImport && (
+        <section className="panel" aria-labelledby="submission-import-title">
+          <h4 id="submission-import-title">Upload / import CSV or Excel data</h4>
+          <p className="muted">
+            Import SurveyCTO-style submission files into the selected project.
+            Source columns are retained as labeled fields; GPS, repeated
+            coordinates, missing audio references and interviewer metadata are
+            checked locally. External SurveyCTO references are scrubbed; this
+            import does not upload audio binaries.
+          </p>
+          <label className="upload">
+            {uploading ? 'Importing…' : 'Choose CSV or XLSX file'}
+            <input
+              type="file"
+              accept=".csv,.xlsx"
+              onChange={importData}
+              disabled={uploading || loadingOptions || !projectId}
+              aria-label="Upload submission CSV or Excel file"
+            />
+          </label>
+          {!projectId && (
+            <p className="muted">Select a research project above to enable importing.</p>
+          )}
+          {importResult && (
+            <div className="analysis-results" role="status" aria-live="polite">
+              <p>
+                <strong>{importResult.imported_count}</strong> imported ·{' '}
+                <strong>{importResult.duplicate_count}</strong> already present
+                {importResult.aligned_row_count
+                  ? ` · ${importResult.aligned_row_count} rows aligned from omitted blank cells`
+                  : ''}
+              </p>
+              <p className="muted">
+                Mapped columns: {Object.entries(importResult.mapped_columns || {})
+                  .map(([category, column]) => `${category.replaceAll('_', ' ')} → ${column}`)
+                  .join(' · ') || 'No recognized SurveyCTO columns'}
+              </p>
+              {importResult.quality_flag_counts?.length > 0 && (
+                <ul>
+                  {importResult.quality_flag_counts.map(item => (
+                    <li key={item.flag}>
+                      {item.flag.replaceAll('_', ' ')}: {item.count}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {importResult.warnings?.map((warning, index) => (
+                <p className="muted" key={`${index}-${warning}`}>{warning}</p>
+              ))}
+            </div>
+          )}
+        </section>
       )}
       <div className="actions">
         <button className="secondary" onClick={() => exportData('csv')}>

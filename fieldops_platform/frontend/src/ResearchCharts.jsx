@@ -204,6 +204,79 @@ export function GeographicVisualization({ result }) {
   );
 }
 
+export function ExecutiveSummaryCharts({ summary }) {
+  const regions = Array.isArray(summary?.regional_distribution)
+    ? summary.regional_distribution
+    : [];
+  const daily = (Array.isArray(summary?.review_status_by_day)
+    ? summary.review_status_by_day
+    : []).map(day => ({
+    date: day.date,
+    count: ['pending', 'approved', 'rejected', 'needs_correction']
+      .reduce((total, status) => total + (Number(day[status]) || 0), 0),
+  }));
+  const outletTypes = Array.isArray(summary?.outlet_type_counts)
+    ? summary.outlet_type_counts
+    : [];
+  if (!regions.length && !daily.length && !outletTypes.length) return null;
+
+  return (
+    <div className="research-chart-grid" aria-label="Executive project charts">
+      {regions.length > 0 && (
+        <ChartFrame title="Coverage by region">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={regions}
+              layout="vertical"
+              margin={{ left: 8, right: 18 }}
+              accessibilityLayer
+            >
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis type="number" allowDecimals={false} />
+              <YAxis type="category" dataKey="label" width={120} />
+              <Tooltip />
+              <Bar dataKey="count" name="Submissions" fill={chartColors[0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartFrame>
+      )}
+      {daily.length > 0 && (
+        <ChartFrame title="Submissions by day (UTC, last 14 days)">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={daily} margin={{ bottom: 20, left: 8, right: 12, top: 12 }} accessibilityLayer>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="date" tickFormatter={value => String(value).slice(5)} />
+              <YAxis allowDecimals={false} />
+              <Tooltip />
+              <Line
+                type="monotone"
+                dataKey="count"
+                name="Submissions"
+                stroke={chartColors[2]}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </ChartFrame>
+      )}
+      {outletTypes.length > 0 && (
+        <ChartFrame title="Retailer vs distributor mix">
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart accessibilityLayer>
+              <Pie data={outletTypes} dataKey="count" nameKey="label" innerRadius="48%" outerRadius="76%">
+                {outletTypes.map((item, index) => (
+                  <Cell key={item.label} fill={chartColors[index % chartColors.length]} />
+                ))}
+              </Pie>
+              <Tooltip />
+              <Legend />
+            </PieChart>
+          </ResponsiveContainer>
+        </ChartFrame>
+      )}
+    </div>
+  );
+}
+
 export function ProjectFieldworkCharts({ analytics, enumerators }) {
   const [trendType, setTrendType] = useState('area');
   const daily = Array.isArray(analytics?.daily_received) ? analytics.daily_received : [];

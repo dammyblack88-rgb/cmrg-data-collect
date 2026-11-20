@@ -310,7 +310,10 @@ export default function FieldMessenger({
                 </div>
                 {initialSubmission && (
                   <div className="messenger-submission-context">
-                    <strong>QC target · Submission #{initialSubmission.id}</strong>
+                    <strong>
+                      QC target · Submission #{initialSubmission.id}
+                      {initialSubmission.outletCode ? ` · ${initialSubmission.outletCode}` : ''}
+                    </strong>
                     <small>{initialSubmission.formTitle || 'Interview'} · Flagging requests a correction.</small>
                   </div>
                 )}

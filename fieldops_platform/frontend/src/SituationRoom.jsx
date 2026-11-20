@@ -295,7 +295,7 @@ export default function SituationRoom({
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [mapProjectId, setMapProjectId] = useState('');
-  const [mapHours, setMapHours] = useState('24');
+  const [mapHours, setMapHours] = useState('168');
   const [boundaryEnforced, setBoundaryEnforced] = useState(false);
   const [boundaryMessage, setBoundaryMessage] = useState('');
   const boundaryFileRef = useRef(null);
@@ -438,6 +438,10 @@ export default function SituationRoom({
     const term = search.trim().toLowerCase();
     return !term || [
       submission.enumerator_name,
+      submission.source_username,
+      submission.outlet_code,
+      submission.state,
+      submission.region,
       submission.project_name,
       submission.form_title,
     ].some(value => value?.toLowerCase().includes(term));
@@ -784,28 +788,42 @@ export default function SituationRoom({
                       radius={6}
                       pathOptions={{
                         className: 'situation-interview-point',
-                        color: interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
-                        fillColor: interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
+                        color: interview.quality_flags?.length
+                          ? '#ff667d'
+                          : interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
+                        fillColor: interview.quality_flags?.length
+                          ? '#ff667d'
+                          : interview.review_status === 'approved' ? '#48e39b' : '#f5b84b',
                         fillOpacity: 0.9,
                       }}
                     >
                       <Popup>
-                        <strong>Interview #{interview.id}</strong><br />
+                        <strong>{interview.outlet_code || `Interview #${interview.id}`}</strong>
+                        {interview.outlet_code && <> · Submission #{interview.id}</>}<br />
                         {interview.form_title} · {interview.enumerator_name}<br />
+                        {(interview.state || interview.region) && (
+                          <>{[interview.state, interview.region].filter(Boolean).join(' · ')}<br /></>
+                        )}
+                        {interview.source_username && <>Source username: {interview.source_username}<br /></>}
                         {interview.review_status.replaceAll('_', ' ')}<br />
+                        {interview.quality_flags?.length
+                          ? <>QC: {interview.quality_flags.join(', ')}<br /></>
+                          : null}
                         GPS ±{interview.accuracy == null ? '—' : `${Math.round(interview.accuracy)}m`}
                         <br />
                         <button
                           type="button"
                           className="situation-message-button"
+                          disabled={!interview.can_message_enumerator}
                           onClick={() => openMessenger(interview.enumerator_id, {
                             id: interview.id,
                             enumeratorId: interview.enumerator_id,
                             projectId: interview.project_id,
                             formTitle: interview.form_title,
+                            outletCode: interview.outlet_code,
                           })}
                         >
-                          QC presets
+                          {interview.can_message_enumerator ? 'QC presets' : 'No linked field account'}
                         </button>
                       </Popup>
                     </CircleMarker>
@@ -1027,15 +1045,16 @@ export default function SituationRoom({
                     <button
                       className="situation-message-button"
                       type="button"
-                      disabled={!submission.enumerator_id || !submission.project_id}
+                      disabled={!submission.can_message_enumerator || !submission.project_id}
                       onClick={() => openMessenger(submission.enumerator_id, {
                         id: submission.id,
                         enumeratorId: submission.enumerator_id,
                         projectId: submission.project_id,
                         formTitle: submission.form_title,
+                        outletCode: submission.outlet_code,
                       })}
                     >
-                      QC presets
+                      {submission.can_message_enumerator ? 'QC presets' : 'No linked field account'}
                     </button>
                   </td>
                 </tr>
