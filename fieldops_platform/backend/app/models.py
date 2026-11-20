@@ -1,0 +1,359 @@
+from datetime import datetime, timezone
+from sqlalchemy import String, Integer, Boolean, DateTime, Float, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+from .db import Base
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    owner_email: Mapped[str] = mapped_column(String(255), default="")
+    internal_cmrg: Mapped[bool] = mapped_column(Boolean, default=False)
+    logo_url: Mapped[str] = mapped_column(String(500), default="")
+    primary_color: Mapped[str] = mapped_column(String(20), default="#2457A6")
+    join_code_hash: Mapped[str] = mapped_column(String(64), default="")
+    plan: Mapped[str] = mapped_column(String(20), default="starter")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    full_name: Mapped[str] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    access_code: Mapped[str] = mapped_column(String(6), index=True)
+    role: Mapped[str] = mapped_column(String(30), default="enumerator")
+    department: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    tracking_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class Form(Base):
+    __tablename__ = "forms"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    title: Mapped[str] = mapped_column(String(240))
+    schema: Mapped[dict] = mapped_column(JSON)
+    current_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    geofence_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    target_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    radius_m: Mapped[float] = mapped_column(Float, default=500)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class FormVersion(Base):
+    __tablename__ = "form_versions"
+    __table_args__ = (
+        UniqueConstraint("form_id", "version_number", name="uq_form_version_number"),
+        Index("ix_form_versions_form_created", "form_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    form_id: Mapped[int] = mapped_column(ForeignKey("forms.id"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(240))
+    schema: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class QuestionnaireDraft(Base):
+    __tablename__ = "questionnaire_drafts"
+    __table_args__ = (
+        Index("ix_questionnaire_drafts_org_status", "organization_id", "status"),
+        Index("ix_questionnaire_drafts_form_status", "form_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    form_id: Mapped[int | None] = mapped_column(ForeignKey("forms.id"), nullable=True, index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
+    base_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id"), nullable=True)
+    title: Mapped[str] = mapped_column(String(240))
+    schema: Mapped[dict] = mapped_column(JSON)
+    geofence_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    target_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    radius_m: Mapped[float] = mapped_column(Float, default=500, server_default="500")
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft")
+    review_note: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    published_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    published_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+class Project(Base):
+    __tablename__ = "projects"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "project_code", name="uq_org_project_code"),
+        Index("ix_projects_org_status_created", "organization_id", "status", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(240), index=True)
+    description: Mapped[str] = mapped_column(String(2000), default="")
+    status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    boundary_geojson: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    boundary_enforced: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+class ProjectMembership(Base):
+    __tablename__ = "project_memberships"
+    __table_args__ = (
+        UniqueConstraint("project_id", "user_id", name="uq_project_membership_user"),
+        Index("ix_project_memberships_org_user", "organization_id", "user_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    added_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class Submission(Base):
+    __tablename__ = "submissions"
+    __table_args__ = (UniqueConstraint("organization_id", "instance_id", name="uq_org_instance"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    form_id: Mapped[int] = mapped_column(ForeignKey("forms.id"), index=True)
+    form_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id"), nullable=True, index=True)
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
+    enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    instance_id: Mapped[str] = mapped_column(String(100))
+    answers: Mapped[dict] = mapped_column(JSON)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gps_accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gps_captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    device_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    device_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    device_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    elapsed_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pause_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    timing_events: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    geofence_verified: Mapped[bool] = mapped_column(Boolean, default=True)
+    distance_from_target_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quality_flags: Mapped[list] = mapped_column(JSON, default=list)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    review_status: Mapped[str] = mapped_column(String(20), default="pending")
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    review_note: Mapped[str] = mapped_column(String(2000), default="")
+
+class LocationPing(Base):
+    __table_args__ = (
+        UniqueConstraint("user_id", "client_id", name="uq_location_user_client"),
+        Index("ix_location_org_user_captured", "organization_id", "user_id", "captured_at"),
+    )
+    __tablename__ = "location_pings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    battery: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    online: Mapped[bool] = mapped_column(Boolean, default=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    capture_source: Mapped[str] = mapped_column(String(24), default="live", server_default="live")
+
+class FieldIncident(Base):
+    __tablename__ = "field_incidents"
+    __table_args__ = (
+        Index("ix_field_incidents_org_status_created", "organization_id", "status", "created_at"),
+        Index("ix_field_incidents_reporter_created", "reporter_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    reporter_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    priority: Mapped[str] = mapped_column(String(16), default="normal")
+    description: Mapped[str] = mapped_column(String(2000))
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="open", index=True)
+    supervisor_note: Mapped[str] = mapped_column(String(2000), default="")
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(100), index=True)
+    resource_type: Mapped[str] = mapped_column(String(80), default="")
+    resource_id: Mapped[str] = mapped_column(String(100), default="")
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+class MediaAsset(Base):
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        Index(
+            "uq_media_upload_key",
+            "organization_id",
+            "uploader_id",
+            "upload_key",
+            unique=True,
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    submission_id: Mapped[int | None] = mapped_column(ForeignKey("submissions.id"), nullable=True, index=True)
+    uploader_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    upload_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    original_name: Mapped[str] = mapped_column(String(255))
+    stored_name: Mapped[str] = mapped_column(String(255), unique=True)
+    content_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class IdentityVerification(Base):
+    __tablename__ = "identity_verifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "enumerator_id",
+            "upload_key",
+            name="uq_identity_verification_upload_key",
+        ),
+        UniqueConstraint("media_asset_id", name="uq_identity_verification_media_asset"),
+        CheckConstraint(
+            "status IN ('pending_review', 'verified', 'failed', 'cancelled', 'expired')",
+            name="ck_identity_verification_status",
+        ),
+        CheckConstraint(
+            "challenge IN ('blink', 'turn_head', 'hold_still')",
+            name="ck_identity_verification_challenge",
+        ),
+        Index(
+            "ix_identity_verifications_org_status_submitted",
+            "organization_id",
+            "status",
+            "submitted_at",
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), index=True)
+    enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    media_asset_id: Mapped[int] = mapped_column(ForeignKey("media_assets.id"), index=True)
+    upload_key: Mapped[str] = mapped_column(String(100))
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    accuracy: Mapped[float] = mapped_column(Float)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    gps_captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    challenge: Mapped[str] = mapped_column(String(24))
+    consent_given: Mapped[bool] = mapped_column(Boolean)
+    consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(24), default="pending_review", server_default="pending_review", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+
+class OtpChallenge(Base):
+    __tablename__ = "otp_challenges"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(40), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AccessRequest(Base):
+    __tablename__ = "access_requests"
+    __table_args__ = (
+        Index("ix_access_requests_org_status_created", "organization_id", "status", "created_at"),
+        Index("ix_access_requests_email_status", "email", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    full_name: Mapped[str] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    department: Mapped[str] = mapped_column(String(80))
+    requested_role: Mapped[str] = mapped_column(String(80))
+    reason: Mapped[str] = mapped_column(String(2000), default="")
+    status: Mapped[str] = mapped_column(String(30), default="pending_email", index=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    verification_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_note: Mapped[str] = mapped_column(String(2000), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RegistrationRequestEvent(Base):
+    __tablename__ = "registration_request_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("access_requests.id"), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Assignment(Base):
+    __tablename__ = "assignments"
+    __table_args__ = (UniqueConstraint("organization_id", "project_id", "form_id", "enumerator_id", name="uq_assignment_scope"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    form_id: Mapped[int] = mapped_column(ForeignKey("forms.id"), index=True)
+    form_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id"), nullable=True, index=True)
+    enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    assigned_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    target_count: Mapped[int] = mapped_column(Integer, default=0)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    instructions: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    instructions_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    instructions_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

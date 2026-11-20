@@ -1,0 +1,7 @@
+.situation-map-controls{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:12px}
+.situation-map-controls label{display:grid;gap:4px;color:#596270;font-size:10px}
+.situation-map-controls select{height:36px;border:1px solid #d8dde5;border-radius:8px;padding:0 10px;background:#fff;font-size:11px}
+.situation-map-controls .situation-boundary-enforce{display:flex;align-items:center;gap:6px;min-height:36px}
+.situation-map-message{margin:8px 0 0;color:#596270;font-size:11px}
+.situation-enumerator.synchronized .situation-status-dot{background:#1565c0;box-shadow:0 0 0 3px #1565c020}
+.situation-enumerator.offline .situation-status-dot{background:#747b85}

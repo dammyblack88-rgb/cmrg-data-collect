@@ -1,0 +1,28 @@
+.submission-media-review {
+  margin-top: 16px;
+}
+
+.submission-media-review .form-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.submission-media-review .form-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.submission-media-review img,
+.submission-media-review video {
+  display: block;
+  max-width: min(100%, 560px);
+  max-height: 420px;
+  margin-top: 12px;
+  border-radius: 8px;
+}
+
+.submission-media-review audio {
+  display: block;
+  width: min(100%, 560px);
+  margin-top: 12px;
+}

@@ -1,0 +1,149 @@
+services:
+  cmrgdc-staging-postgres:
+    image: postgres:16.16-alpine3.24@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
+    container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: cmrgdc_staging_bootstrap
+      POSTGRES_PASSWORD: ${CMRG_STAGING_POSTGRES_BOOTSTRAP_PASSWORD:?Set a unique staging bootstrap password}
+      CMRG_STAGING_POSTGRES_PASSWORD: ${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging application database password}
+    volumes:
+      - cmrgdc_staging_pgdata:/var/lib/postgresql/data
+      - ./staging-init/01-create-app-role.sql:/docker-entrypoint-initdb.d/01-create-app-role.sql:ro
+    networks:
+      - cmrgdc_staging_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cmrgdc_stage_app -d cmrgdc_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  cmrgdc-staging-api:
+    profiles: ["application"]
+    build:
+      context: ./backend
+    container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-api
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+    environment:
+      DATABASE_HOST: cmrgdc-staging-postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: cmrgdc_staging
+      DATABASE_USER: cmrgdc_stage_app
+      DATABASE_PASSWORD: ${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}
+      DATABASE_POOL_SIZE: ${CMRG_STAGING_DATABASE_POOL_SIZE:-5}
+      DATABASE_MAX_OVERFLOW: ${CMRG_STAGING_DATABASE_MAX_OVERFLOW:-5}
+      DATABASE_POOL_TIMEOUT_SECONDS: ${CMRG_STAGING_DATABASE_POOL_TIMEOUT_SECONDS:-30}
+      SECRET_KEY: ${CMRG_STAGING_SECRET_KEY:?Set a unique application secret}
+      ENVIRONMENT: production
+      OWNER_EMAIL: ${CMRG_STAGING_OWNER_EMAIL:?Set a synthetic staging owner email}
+      PUBLIC_APP_URL: ${CMRG_STAGING_PUBLIC_APP_URL:?Set the HTTPS staging URL}
+      REGISTRATION_ADMIN_EMAIL: ${CMRG_STAGING_REGISTRATION_ADMIN_EMAIL:?Set a synthetic staging admin email}
+      SMTP_HOST: ${CMRG_STAGING_SMTP_HOST:?Set an approved internal staging SMTP relay}
+      SMTP_PORT: ${CMRG_STAGING_SMTP_PORT:-587}
+      SMTP_USERNAME: ${CMRG_STAGING_SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${CMRG_STAGING_SMTP_PASSWORD:-}
+      SMTP_SENDER: ${CMRG_STAGING_SMTP_SENDER:?Set an approved staging sender}
+      SMTP_STARTTLS: ${CMRG_STAGING_SMTP_STARTTLS:-true}
+      BOOTSTRAP_ADMIN_TOKEN: ${CMRG_STAGING_BOOTSTRAP_ADMIN_TOKEN:-}
+      ALLOW_PUBLIC_WORKSPACE_REGISTRATION: "false"
+      CORS_ORIGINS: ${CMRG_STAGING_CORS_ORIGINS:?Set the exact HTTPS staging origin}
+      UPLOAD_DIR: /app/uploads
+      BACKUP_ENCRYPTION_KEY: ${CMRG_STAGING_BACKUP_ENCRYPTION_KEY:?Set a unique backup encryption key}
+      BACKUP_DIR: /app/backups
+      BACKUP_TEMP_DIR: /app/backup-tmp
+      BACKUP_TEMPFS_SIZE: ${CMRG_STAGING_BACKUP_TEMPFS_SIZE:-2g}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${CMRG_STAGING_AUTH_RATE_LIMIT_PER_MINUTE:-12}
+      API_RATE_LIMIT_PER_MINUTE: ${CMRG_STAGING_API_RATE_LIMIT_PER_MINUTE:-300}
+      TRUSTED_PROXY_IPS: ${CMRG_STAGING_TRUSTED_PROXY_IPS:-}
+    tmpfs:
+      - /app/backup-tmp:rw,noexec,nosuid,size=${CMRG_STAGING_BACKUP_TEMPFS_SIZE:-2g},mode=0700
+    volumes:
+      - cmrgdc_staging_uploads:/app/uploads
+      - cmrgdc_staging_backups:/app/backups
+    networks:
+      - cmrgdc_staging_internal
+    depends_on:
+      cmrgdc-staging-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  cmrgdc-staging-backup:
+    profiles: ["application"]
+    build:
+      context: ./backend
+    container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-backup
+    restart: unless-stopped
+    command: ["python", "-m", "app.backup_scheduler"]
+    environment:
+      DATABASE_HOST: cmrgdc-staging-postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: cmrgdc_staging
+      DATABASE_USER: cmrgdc_stage_app
+      DATABASE_PASSWORD: ${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}
+      DATABASE_POOL_SIZE: 1
+      DATABASE_MAX_OVERFLOW: 0
+      UPLOAD_DIR: /app/uploads
+      BACKUP_DIR: /app/backups
+      BACKUP_TEMP_DIR: /app/backup-tmp
+      BACKUP_ENCRYPTION_KEY: ${CMRG_STAGING_BACKUP_ENCRYPTION_KEY:?Set a unique backup encryption key}
+      BACKUP_INTERVAL_SECONDS: ${CMRG_STAGING_BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETRY_SECONDS: ${CMRG_STAGING_BACKUP_RETRY_SECONDS:-300}
+      BACKUP_RETENTION_DAYS: ${CMRG_STAGING_BACKUP_RETENTION_DAYS:-30}
+      BACKUP_MAX_AGE_SECONDS: ${CMRG_STAGING_BACKUP_MAX_AGE_SECONDS:-172800}
+    tmpfs:
+      - /app/backup-tmp:rw,noexec,nosuid,size=${CMRG_STAGING_BACKUP_TEMPFS_SIZE:-2g},mode=0700
+    volumes:
+      - cmrgdc_staging_uploads:/app/uploads:ro
+      - cmrgdc_staging_backups:/app/backups
+    networks:
+      - cmrgdc_staging_internal
+    depends_on:
+      cmrgdc-staging-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.backup_scheduler", "--healthcheck"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30m
+
+  cmrgdc-staging-web:
+    profiles: ["application"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.staging
+      args:
+        VITE_API_URL: ""
+    container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-web
+    restart: unless-stopped
+    ports:
+      - target: 80
+        published: ${CMRG_STAGING_WEB_PORT:?Set an unused staging-only web port}
+        host_ip: 127.0.0.1
+        protocol: tcp
+    networks:
+      - cmrgdc_staging_internal
+    depends_on:
+      cmrgdc-staging-api:
+        condition: service_healthy
+
+volumes:
+  cmrgdc_staging_pgdata:
+    name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-pgdata
+  cmrgdc_staging_uploads:
+    name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-uploads
+  cmrgdc_staging_backups:
+    name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-backups
+
+networks:
+  cmrgdc_staging_internal:
+    name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-internal
+    driver: bridge
+    internal: true

@@ -1,0 +1,4 @@
+storePassword=REPLACE_WITH_CMRG_RELEASE_KEYSTORE_PASSWORD
+keyPassword=REPLACE_WITH_CMRG_RELEASE_KEY_PASSWORD
+keyAlias=cmrg-release
+storeFile=keystores/cmrg-release.jks

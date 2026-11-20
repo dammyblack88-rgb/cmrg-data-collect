@@ -1,0 +1,36 @@
+services:
+  cmrgdc-staging-api:
+    environment:
+      SMTP_HOST: cmrgdc-staging-mailpit
+      SMTP_PORT: "1025"
+      SMTP_USERNAME: ""
+      SMTP_PASSWORD: ""
+      SMTP_STARTTLS: "true"
+      SSL_CERT_FILE: /run/staging-mailpit/ca.crt
+    volumes:
+      - ./staging-secrets/mailpit/ca.crt:/run/staging-mailpit/ca.crt:ro
+
+  cmrgdc-staging-mailpit:
+    profiles: ["mail-testing"]
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-mailpit
+    restart: unless-stopped
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+      MP_UI_BIND_ADDR: 0.0.0.0:8025
+      MP_SMTP_TLS_CERT: /certs/server.crt
+      MP_SMTP_TLS_KEY: /certs/server.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_MAX_MESSAGES: "200"
+      MP_MAX_MESSAGE_SIZE: "10"
+      MP_DISABLE_VERSION_CHECK: "true"
+    volumes:
+      - ./staging-secrets/mailpit/server.crt:/certs/server.crt:ro
+      - ./staging-secrets/mailpit/server.key:/certs/server.key:ro
+    ports:
+      - target: 8025
+        published: ${CMRG_STAGING_MAILPIT_WEB_PORT:?Set an unused staging-only Mailpit UI port}
+        host_ip: 127.0.0.1
+        protocol: tcp
+    networks:
+      - cmrgdc_staging_internal

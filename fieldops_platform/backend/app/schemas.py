@@ -1,0 +1,370 @@
+from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator, model_validator
+from typing import Any, Literal
+from datetime import datetime
+
+
+def _validate_bcrypt_password(password: str) -> str:
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password must not exceed 72 UTF-8 bytes")
+    return password
+
+
+DEPARTMENTS = (
+    "Research and Project Management",
+    "Field Operations",
+    "Data Processing and Analytics",
+    "Situation Room",
+    "Quality Assurance",
+    "Administration",
+    "IT and Technical Support",
+)
+
+REQUESTED_ROLES = (
+    "Enumerator",
+    "Field Supervisor",
+    "Research Manager",
+    "Data Analyst",
+    "Situation Room Officer",
+    "Administrator",
+)
+
+ASSIGNABLE_ROLES = (
+    "enumerator",
+    "supervisor",
+    "research_manager",
+    "situation_room_officer",
+    "data_analyst",
+    "org_admin",
+)
+
+
+def _validate_strong_password(password: str) -> str:
+    _validate_bcrypt_password(password)
+    if (len(password) < 12 or not any(char.isupper() for char in password)
+            or not any(char.islower() for char in password)
+            or not any(char.isdigit() for char in password)
+            or not any(not char.isalnum() for char in password)):
+        raise ValueError("Password must be at least 12 characters and include uppercase, lowercase, a number, and a symbol")
+    return password
+
+
+class RegisterIn(BaseModel):
+    organization_name: str = Field(min_length=2, max_length=160)
+    organization_slug: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9-]+$")
+    full_name: str = Field(min_length=2, max_length=160)
+    email: str = Field(min_length=5, max_length=255)
+    phone: str = Field(default="", max_length=40)
+    department: str = ""
+    role: str = "enumerator"
+    bootstrap_token: str = Field(default="", max_length=128)
+    invite_code: str = Field(default="", max_length=64)
+    password: str = Field(min_length=10, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, password: str) -> str:
+        return _validate_bcrypt_password(password)
+
+    @field_validator("department")
+    @classmethod
+    def valid_department(cls, department: str) -> str:
+        if department and department not in DEPARTMENTS:
+            raise ValueError("Select a valid CMRG department")
+        return department
+
+
+class LoginIn(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=1, max_length=72)
+    remember_device: bool = False
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, password: str) -> str:
+        return _validate_bcrypt_password(password)
+
+
+class AccessRequestIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    confirm_email: EmailStr
+    phone: str = Field(default="", max_length=40)
+    department: str
+    requested_role: str
+    reason: str = Field(default="", max_length=2000)
+    password: str = Field(min_length=12, max_length=72)
+    confirm_password: str = Field(min_length=12, max_length=72)
+
+    @model_validator(mode="after")
+    def validate_confirmation_and_options(self):
+        if self.email.casefold() != self.confirm_email.casefold():
+            raise ValueError("Email addresses do not match")
+        if self.password != self.confirm_password:
+            raise ValueError("Passwords do not match")
+        if self.department not in DEPARTMENTS:
+            raise ValueError("Select a valid CMRG department")
+        if self.requested_role not in REQUESTED_ROLES:
+            raise ValueError("Select a valid requested role")
+        _validate_strong_password(self.password)
+        return self
+
+
+class AccessVerificationIn(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+
+
+class AccessRequestResendIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, password: str) -> str:
+        return _validate_bcrypt_password(password)
+
+
+class AccessRequestInformationIn(AccessRequestResendIn):
+    additional_information: str = Field(min_length=1, max_length=2000)
+
+
+class AccessRequestReviewIn(BaseModel):
+    action: Literal["approve", "reject", "request_info"]
+    assigned_role: Literal[
+        "enumerator",
+        "supervisor",
+        "research_manager",
+        "situation_room_officer",
+        "data_analyst",
+        "org_admin",
+    ] | None = None
+    department: str | None = None
+    note: str = Field(default="", max_length=2000)
+
+    @field_validator("department")
+    @classmethod
+    def valid_department(cls, department: str | None) -> str | None:
+        if department is not None and department not in DEPARTMENTS:
+            raise ValueError("Select a valid CMRG department")
+        return department
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetIn(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    password: str = Field(min_length=12, max_length=72)
+    confirm_password: str = Field(min_length=12, max_length=72)
+
+    @model_validator(mode="after")
+    def validate_confirmation_and_strength(self):
+        if self.password != self.confirm_password:
+            raise ValueError("Passwords do not match")
+        _validate_strong_password(self.password)
+        return self
+
+
+class FormIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str = Field(min_length=2, max_length=240)
+    schema_data: dict[str, Any] = Field(alias="schema")
+    geofence_enabled: bool = False
+    target_lat: float | None = Field(default=None, ge=-90, le=90)
+    target_lon: float | None = Field(default=None, ge=-180, le=180)
+    radius_m: float = Field(default=500, gt=0, le=100000)
+    project_id: int | None = Field(default=None, gt=0)
+
+
+class QuestionnaireSchemaValidationIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_data: dict[str, Any] = Field(alias="schema")
+
+
+class FormVersionIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str | None = Field(default=None, min_length=2, max_length=240)
+    schema_data: dict[str, Any] | None = Field(default=None, alias="schema")
+
+class QuestionnaireDraftCreateIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str = Field(min_length=2, max_length=240)
+    schema_data: dict[str, Any] = Field(alias="schema")
+    geofence_enabled: bool = False
+    target_lat: float | None = Field(default=None, ge=-90, le=90)
+    target_lon: float | None = Field(default=None, ge=-180, le=180)
+    radius_m: float = Field(default=500, gt=0, le=100000)
+    project_id: int | None = Field(default=None, gt=0)
+
+
+class QuestionnaireDraftUpdateIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str | None = Field(default=None, min_length=2, max_length=240)
+    schema_data: dict[str, Any] | None = Field(default=None, alias="schema")
+
+
+class QuestionnaireDraftReviewIn(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class InterviewTimingEventIn(BaseModel):
+    event_id: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    event_type: Literal[
+        "questionnaire_opened",
+        "interview_started",
+        "interview_paused",
+        "interview_resumed",
+        "app_backgrounded",
+        "app_resumed",
+        "draft_recovered",
+        "answer_activity",
+        "interview_completed",
+        "submission_queued",
+    ]
+    occurred_at: datetime
+    context: str | None = Field(default=None, max_length=160)
+
+    @field_validator("occurred_at")
+    @classmethod
+    def occurred_at_must_include_timezone(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("Timing event timestamps must include a timezone")
+        return value
+
+
+class SubmissionIn(BaseModel):
+    form_id: int = Field(gt=0)
+    form_version_id: int | None = Field(default=None, gt=0)
+    assignment_id: int | None = Field(default=None, gt=0)
+    instance_id: str = Field(min_length=8, max_length=100)
+    answers: dict[str, Any]
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    gps_accuracy: float | None = Field(default=None, ge=0, le=100000)
+    gps_captured_at: datetime | None = None
+    duration_seconds: int = Field(default=0, ge=0, le=604800)
+    device_started_at: datetime | None = None
+    device_finished_at: datetime | None = None
+    device_submitted_at: datetime | None = None
+    elapsed_duration_seconds: int | None = Field(default=None, ge=0, le=604800)
+    active_duration_seconds: int | None = Field(default=None, ge=0, le=604800)
+    pause_count: int = Field(default=0, ge=0, le=10000)
+    timing_events: list[InterviewTimingEventIn] = Field(
+        default_factory=list,
+        max_length=1000,
+    )
+
+    @field_validator(
+        "device_started_at",
+        "device_finished_at",
+        "device_submitted_at",
+    )
+    @classmethod
+    def device_timestamps_must_include_timezone(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("Device timestamps must include a timezone")
+        return value
+
+    @model_validator(mode="after")
+    def timing_event_ids_must_be_unique(self):
+        event_ids = [event.event_id for event in self.timing_events]
+        if len(event_ids) != len(set(event_ids)):
+            raise ValueError("Interview timing event IDs must be unique")
+        return self
+
+
+class LocationIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(default=None, ge=0, le=100000)
+    battery: int | None = Field(default=None, ge=0, le=100)
+    captured_at: datetime | None = None
+    client_id: str | None = Field(default=None, min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    assignment_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("captured_at")
+    @classmethod
+    def captured_at_must_include_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("Location timestamps must include a timezone.")
+        return value
+
+
+class LocationHistoryPointIn(BaseModel):
+    client_id: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(default=None, ge=0, le=100000)
+    battery: int | None = Field(default=None, ge=0, le=100)
+    captured_at: datetime
+    assignment_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("captured_at")
+    @classmethod
+    def captured_at_must_include_timezone(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("Location timestamps must include a timezone.")
+        return value
+
+
+class IdentityVerificationCreateIn(BaseModel):
+    assignment_id: int = Field(gt=0)
+    media_asset_id: int = Field(gt=0)
+    upload_key: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    accuracy: float = Field(ge=0, le=100000, allow_inf_nan=False)
+    captured_at: datetime
+    gps_captured_at: datetime
+    challenge: Literal["blink", "turn_head", "hold_still"]
+    consent_given: bool
+    consented_at: datetime
+
+    @field_validator("captured_at", "gps_captured_at", "consented_at")
+    @classmethod
+    def timestamps_must_include_timezone(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("Identity capture timestamps must include a timezone.")
+        return value
+
+
+class IdentityVerificationReviewIn(BaseModel):
+    status: Literal["verified", "failed", "expired"]
+    note: str = Field(default="", max_length=2000)
+
+
+class LocationHistorySyncIn(BaseModel):
+    points: list[LocationHistoryPointIn] = Field(min_length=1, max_length=100)
+
+
+class ProjectBoundaryIn(BaseModel):
+    geojson: dict[str, Any]
+    enforce: bool = False
+
+
+class FieldIncidentIn(BaseModel):
+    assignment_id: int | None = Field(default=None, gt=0)
+    category: Literal["safety", "respondent", "access", "technology", "gps", "other"]
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    description: str = Field(min_length=5, max_length=2000)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def gps_coordinates_must_be_a_pair(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both GPS coordinates or neither")
+        return self
+
+
+class FieldIncidentUpdateIn(BaseModel):
+    status: Literal["acknowledged", "needs_follow_up", "resolved"]
+    supervisor_note: str = Field(default="", max_length=2000)

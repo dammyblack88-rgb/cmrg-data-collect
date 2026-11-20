@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "default_language": "English",
+  "fields": [
+    {
+      "name": "consent",
+      "label": "Do you agree to participate?",
+      "label_translations": {
+        "French": "Acceptez-vous de participer ?"
+      },
+      "type": "select",
+      "required": true,
+      "source_order": 0,
+      "choices": [
+        {
+          "value": "yes",
+          "label": "Yes",
+          "label_translations": {
+            "French": "Oui"
+          }
+        },
+        {
+          "value": "no",
+          "label": "No",
+          "label_translations": {
+            "French": "Non"
+          }
+        }
+      ]
+    },
+    {
+      "name": "purchase_count",
+      "label": "How many products did you purchase?",
+      "type": "number",
+      "constraint": ". >= 0 and . <= 10",
+      "relevant": "${consent} = 'yes'",
+      "source_order": 2
+    }
+  ],
+  "groups": [
+    {
+      "name": "consumer_profile",
+      "label": "Consumer profile",
+      "label_translations": {
+        "French": "Profil du consommateur"
+      },
+      "type": "group",
+      "relevant": "${consent} = 'yes'",
+      "source_order": 1,
+      "fields": [
+        {
+          "name": "respondent_age",
+          "label": "Respondent age",
+          "type": "number",
+          "constraint": ". >= 18 and . <= 120",
+          "source_order": 0
+        }
+      ],
+      "groups": [
+        {
+          "name": "purchases",
+          "label": "Products purchased",
+          "label_translations": {
+            "French": "Produits achetés"
+          },
+          "type": "repeat",
+          "repeat_count": "${purchase_count}",
+          "source_order": 1,
+          "fields": [
+            {
+              "name": "brand",
+              "label": "Brand",
+              "label_translations": {
+                "French": "Marque"
+              },
+              "type": "select",
+              "choices": [
+                {
+                  "value": "cmrg",
+                  "label": "CMRG Brand",
+                  "label_translations": {
+                    "French": "Marque CMRG"
+                  }
+                },
+                {
+                  "value": "other",
+                  "label": "Other",
+                  "label_translations": {
+                    "French": "Autre"
+                  }
+                }
+              ],
+              "source_order": 0
+            },
+            {
+              "name": "unit_price",
+              "label": "Unit price",
+              "type": "number",
+              "constraint": ". >= 0",
+              "source_order": 1
+            },
+            {
+              "name": "quantity",
+              "label": "Quantity",
+              "type": "number",
+              "constraint": ". >= 1 and . <= 100",
+              "source_order": 2
+            },
+            {
+              "name": "total_cost",
+              "label": "Total cost",
+              "type": "calculated",
+              "calculation": "round(${unit_price} * ${quantity}, 2)",
+              "source_order": 3
+            },
+            {
+              "name": "cmrg_feedback",
+              "label": "Feedback on the CMRG brand",
+              "type": "text",
+              "relevant": "${brand} = 'cmrg'",
+              "label_translations": {
+                "French": "Avis sur la marque CMRG"
+              },
+              "source_order": 4
+            }
+          ],
+          "groups": []
+        }
+      ]
+    }
+  ]
+}

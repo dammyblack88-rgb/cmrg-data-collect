@@ -1,0 +1,12 @@
+.env
+.env.*
+*.env
+*.env.*
+.npmrc
+.git
+node_modules
+dist
+coverage
+npm-debug.log*
+.staging-secrets
+secrets

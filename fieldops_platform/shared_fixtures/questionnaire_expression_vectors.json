@@ -1,0 +1,74 @@
+{
+  "scope": "Shared supported-expression subset only; not a claim of full XLSForm/XForms parity.",
+  "vectors": [
+    {
+      "name": "relevance with referenced answers",
+      "expression": "${age} >= 18 and ${consent} = 'yes'",
+      "answers": {
+        "age": 20,
+        "consent": "yes"
+      },
+      "expected": true
+    },
+    {
+      "name": "calculation arithmetic",
+      "expression": "round(${price} * ${quantity}, 2)",
+      "answers": {
+        "price": 2.5,
+        "quantity": 4
+      },
+      "expected": 10
+    },
+    {
+      "name": "multiple choice membership",
+      "expression": "selected(${products}, 'tea')",
+      "answers": {
+        "products": ["tea", "coffee"]
+      },
+      "expected": true
+    },
+    {
+      "name": "current answer constraint",
+      "expression": ". >= 18",
+      "answers": {},
+      "current_value": 20,
+      "expected": true
+    },
+    {
+      "name": "repeat row position",
+      "expression": "position() = 2",
+      "answers": {},
+      "position": 2,
+      "expected": true
+    },
+    {
+      "name": "conditional calculation",
+      "expression": "if(${eligible}, 1, 0)",
+      "answers": {
+        "eligible": false
+      },
+      "expected": 0
+    },
+    {
+      "name": "XLSForm div operator",
+      "expression": "${unit_price} div 2",
+      "answers": {
+        "unit_price": 9
+      },
+      "expected": 4.5
+    },
+    {
+      "name": "combined conditional skip",
+      "expression": "${consent} = 'yes' and ${age} >= 18",
+      "answers": {
+        "consent": "yes",
+        "age": 20
+      },
+      "expected": true
+    }
+  ],
+  "unsupported_expressions": [
+    "10 / 2",
+    "10 % 2"
+  ]
+}
