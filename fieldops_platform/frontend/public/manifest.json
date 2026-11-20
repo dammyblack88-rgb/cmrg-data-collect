@@ -3,8 +3,8 @@
   "short_name": "CMRG Collect",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F8F7F4",
-  "theme_color": "#D91E2A",
+  "background_color": "#F4F6F8",
+  "theme_color": "#F04E45",
   "icons": [
     {
       "src": "/icon.svg",

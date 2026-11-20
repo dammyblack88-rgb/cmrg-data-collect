@@ -94,6 +94,11 @@ class _FieldMapScreenState extends State<FieldMapScreen>
         customProviderLicensed: _customProviderLicensed,
       );
 
+  bool get _mapLibreSupported =>
+      kIsWeb ||
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   String? get _styleUrl {
     if (_configuredStyleUrl.isNotEmpty) return _configuredStyleUrl;
     if (kIsWeb) return null;
@@ -149,6 +154,15 @@ class _FieldMapScreenState extends State<FieldMapScreen>
   }
 
   Future<void> _prepareMap() async {
+    if (!_mapLibreSupported) {
+      setState(() {
+        _setupError =
+            'Interactive maps are not supported on this desktop platform. '
+            'GPS sharing is available where the operating system provides '
+            'location access.';
+      });
+      return;
+    }
     if (_styleUrl == null) {
       setState(() {
         _setupError =
@@ -1085,7 +1099,7 @@ class _FieldMapScreenState extends State<FieldMapScreen>
                     ],
                     if (_boundaryMessage != null)
                       Text(_boundaryMessage!, style: theme.textTheme.bodySmall),
-                    if (!kIsWeb) ...[
+                    if (!kIsWeb && _mapLibreSupported) ...[
                       Row(
                         children: [
                           Expanded(

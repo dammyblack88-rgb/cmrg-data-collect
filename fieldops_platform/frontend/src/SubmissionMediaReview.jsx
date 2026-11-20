@@ -37,6 +37,7 @@ export default function SubmissionMediaReview({
   const [previews, setPreviews] = useState({});
   const [loading, setLoading] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState({});
+  const [reviewingAudio, setReviewingAudio] = useState({});
   const [transcribing, setTranscribing] = useState({});
   const [copiedTranscript, setCopiedTranscript] = useState({});
   const [error, setError] = useState('');
@@ -88,6 +89,26 @@ export default function SubmissionMediaReview({
       setError(requestError.message);
     } finally {
       setTranscribing(old => ({ ...old, [item.id]: false }));
+    }
+  };
+
+  const setAudioReviewStatus = async (item, status) => {
+    setReviewingAudio(old => ({ ...old, [item.id]: true }));
+    setError('');
+    try {
+      const response = await request(`/api/media/${item.id}/review`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const review = await response.json();
+      setMedia(current => current.map(mediaItem => (
+        mediaItem.id === item.id ? { ...mediaItem, ...review } : mediaItem
+      )));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setReviewingAudio(old => ({ ...old, [item.id]: false }));
     }
   };
 
@@ -163,11 +184,55 @@ export default function SubmissionMediaReview({
                 {previews[item.id] && item.content_type.startsWith('image/') && (
                   <img className="media-review-image" src={previews[item.id]} alt={`Attachment ${item.name}`} />
                 )}
-                {previews[item.id] && item.content_type.startsWith('audio/') && (
-                  <audio controls preload="metadata" src={previews[item.id]} />
+                {item.available && item.content_type.startsWith('audio/') && (
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={`${API}/api/media/${item.id}`}
+                    crossOrigin={API ? 'use-credentials' : undefined}
+                  />
                 )}
                 {item.content_type.startsWith('audio/') && (
                   <section className="media-transcript" aria-label="Audio transcript">
+                    <p
+                      className={`audio-review-status ${item.audio_review_status || 'pending'}`}
+                      role="status"
+                    >
+                      Audio review: {(item.audio_review_status || 'pending').replaceAll('_', ' ')}
+                    </p>
+                    <div className="media-transcript-actions">
+                      <button
+                        className={item.audio_review_status === 'verified' ? 'primary' : 'secondary'}
+                        type="button"
+                        disabled={!item.available || reviewingAudio[item.id]}
+                        onClick={() => setAudioReviewStatus(
+                          item,
+                          item.audio_review_status === 'verified' ? 'pending' : 'verified',
+                        )}
+                      >
+                        {reviewingAudio[item.id]
+                          ? 'Saving…'
+                          : item.audio_review_status === 'verified'
+                            ? 'Audio Verified · Undo'
+                            : 'Mark Audio Verified'}
+                      </button>
+                      <button
+                        className={item.audio_review_status === 'issue' ? 'primary' : 'secondary'}
+                        type="button"
+                        disabled={!item.available || reviewingAudio[item.id]}
+                        onClick={() => setAudioReviewStatus(
+                          item,
+                          item.audio_review_status === 'issue' ? 'pending' : 'issue',
+                        )}
+                      >
+                        {item.audio_review_status === 'issue'
+                          ? 'Issue Flagged · Clear'
+                          : 'Flag Issue'}
+                      </button>
+                    </div>
+                    {item.audio_review_note && (
+                      <p className="muted">{item.audio_review_note}</p>
+                    )}
                     <h5>Auto-generated transcript</h5>
                     {item.transcript?.text ? (
                       <p className="media-transcript-text">{item.transcript.text}</p>
@@ -216,7 +281,7 @@ export default function SubmissionMediaReview({
                   <a href={previews[item.id]} download={item.name}>Download attachment</a>
                 )}
               </div>
-              {item.available && !previews[item.id] && (
+              {item.available && !previews[item.id] && !item.content_type.startsWith('audio/') && (
                 <button
                   className="secondary"
                   type="button"

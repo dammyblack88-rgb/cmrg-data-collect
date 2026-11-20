@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import BackgroundVideo from './BackgroundVideo.jsx';
+import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 
 const requestedRoles = [
   'Enumerator',
@@ -36,21 +38,16 @@ export default function AuthPage({
   setSlug,
   phone,
   setPhone,
-  bootstrapToken,
-  setBootstrapToken,
   inviteCode,
   setInviteCode,
-  otpCode,
-  setOtpCode,
-  otpSent,
-  setOtpSent,
-  phoneVerified,
-  setPhoneVerified,
   requestedRole,
   setRequestedRole,
-  onRequestOtp,
-  onVerifyOtp,
   onAuthenticate,
+  mfaChallenge = '',
+  setMfaChallenge = () => {},
+  mfaCode = '',
+  setMfaCode = () => {},
+  onVerifyMfa = async () => {},
   onBootstrap,
   onRequestAccess,
   error,
@@ -58,15 +55,55 @@ export default function AuthPage({
   message,
 }) {
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('cmrg-ui-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return document.documentElement.dataset.cmrgTheme === 'dark' ? 'dark' : 'light';
+    }
+  });
+  const submittingRef = useRef(false);
 
   const changeMode = nextMode => {
+    setMfaChallenge('');
     setMode(nextMode);
     setError('');
   };
 
+  const emailIsValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const phoneIsValid = /^\+234[789]\d{9}$/.test(phone.trim());
+  const passwordRequirements = [
+    { label: 'Must contain 8 characters', valid: password.length >= 8 },
+    { label: 'Must contain a letter', valid: /\p{L}/u.test(password) },
+    { label: 'Must contain a number', valid: /\d/.test(password) },
+  ];
+  const passwordMeetsServerPolicy = mode === 'login'
+    ? password.length > 0
+    : mode === 'register'
+      ? password.length >= 10 && passwordRequirements.every(rule => rule.valid)
+      : password.length >= 12
+        && /[A-Z]/.test(password)
+        && /[a-z]/.test(password)
+        && /\d/.test(password)
+        && /[^A-Za-z0-9]/.test(password);
+  const formIsValid = emailIsValid && passwordMeetsServerPolicy && (
+    mode === 'login'
+      ? true
+      : fullName.trim().length >= 2
+        && /^[a-z0-9-]{2,100}$/.test(slug)
+        && (mode === 'register'
+          ? orgName.trim().length >= 2
+            && (!phone.trim() || phoneIsValid)
+          : phoneIsValid
+            && requestedRoles.includes(requestedRole))
+  );
+
   const handleSubmit = async event => {
     event.preventDefault();
+    if (submittingRef.current || !formIsValid) return;
     setError('');
+    submittingRef.current = true;
     setSubmitting(true);
     const payload = mode === 'register'
       ? {
@@ -76,7 +113,6 @@ export default function AuthPage({
           email,
           phone,
           password,
-          bootstrap_token: bootstrapToken,
         }
       : mode === 'enumerator'
         ? {
@@ -92,7 +128,7 @@ export default function AuthPage({
         : { email, password };
 
     try {
-      if (mode === 'register') {
+      if (mode === 'register' || (mode === 'enumerator' && inviteCode.trim())) {
           await onBootstrap(payload);
       } else if (mode === 'enumerator') {
           await onRequestAccess({ ...payload, requested_role: requestedRole });
@@ -100,6 +136,7 @@ export default function AuthPage({
           await onAuthenticate(payload);
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -112,11 +149,28 @@ export default function AuthPage({
     setError('');
   };
 
+  const toggleThemeMode = () => {
+    const nextMode = themeMode === 'dark' ? 'light' : 'dark';
+    setThemeMode(nextMode);
+    try {
+      localStorage.setItem('cmrg-ui-theme', nextMode);
+    } catch (storageError) {
+      setError(`Appearance changed, but the preference could not be saved: ${storageError.message}`);
+    }
+    window.dispatchEvent(new CustomEvent('cmrg-theme-change', { detail: nextMode }));
+  };
+
   return (
     <main className="auth-page">
       <aside className="auth-story" aria-label="CMRG fieldwork">
+        <BackgroundVideo
+          videoId="welcome"
+          poster="/market-interview.jpg"
+          className="auth-story-video"
+          delayMs={1300}
+        />
         <a className="site-brand" href="#top" onClick={event => { event.preventDefault(); onBack(); }}>
-          <span className="brand-mark" aria-hidden="true">C</span>
+          <CmrgBrandLogo compact />
           <span>
             <strong>CMRG <em>DATA COLLECT</em></strong>
             <small>REAL PEOPLE · REAL DATA</small>
@@ -137,24 +191,76 @@ export default function AuthPage({
 
       <section className="auth-form-panel" aria-labelledby="auth-title">
         <div className="auth-card">
+          <button
+            className="cmrg-theme-toggle"
+            type="button"
+            onClick={toggleThemeMode}
+            aria-label={themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {themeMode === 'dark' ? '☀ Light mode' : '◐ Dark mode'}
+          </button>
           <button className="auth-back" type="button" onClick={onBack}>
             <span aria-hidden="true">←</span> Back to CMRG Data Collect
           </button>
 
           <div className="auth-heading">
-            <span className="brand-mark" aria-hidden="true">C</span>
+            <CmrgBrandLogo compact />
             <h2 id="auth-title">
-              {mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Create your workspace' : 'Join your field team'}
+              {mfaChallenge ? 'Verify your identity' : mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Create your workspace' : 'Join your field team'}
             </h2>
           </div>
           <p className="auth-subtitle">
-            {mode === 'login'
+            {mfaChallenge
+              ? 'Enter a current six-digit authenticator code or an unused recovery code.'
+              : mode === 'login'
               ? 'Sign in to continue to your research workspace.'
               : mode === 'register'
                 ? 'Set up a workspace for your research team.'
                 : 'Use your workspace details and invitation to get started.'}
           </p>
 
+          {mfaChallenge ? (
+            <form
+              className="auth-form"
+              onSubmit={async event => {
+                event.preventDefault();
+                setSubmitting(true);
+                try {
+                  await onVerifyMfa();
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+            >
+              <label>
+                Authenticator or recovery code
+                <input
+                  autoComplete="one-time-code"
+                  autoFocus
+                  inputMode="numeric"
+                  value={mfaCode}
+                  onChange={event => setMfaCode(event.target.value)}
+                  placeholder="123456"
+                  required
+                />
+              </label>
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              <button className="auth-primary" type="submit" disabled={submitting}>
+                {submitting ? 'Verifying…' : 'Verify and sign in'}
+              </button>
+              <button
+                className="auth-secondary-link"
+                type="button"
+                onClick={() => {
+                  setMfaChallenge('');
+                  setMfaCode('');
+                  setError('');
+                }}
+              >
+                Cancel and return to sign in
+              </button>
+            </form>
+          ) : <>
           <div className="auth-tabs" role="tablist" aria-label="Account options">
             {modes.map(([value, label]) => (
               <button
@@ -196,16 +302,6 @@ export default function AuthPage({
                         required
                       />
                     </label>
-                    <label>
-                      Platform bootstrap token
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={bootstrapToken}
-                        onChange={event => setBootstrapToken(event.target.value)}
-                        placeholder="Only for the configured platform owner"
-                      />
-                    </label>
                   </>
                 )}
 
@@ -217,7 +313,7 @@ export default function AuthPage({
                       value={slug}
                       onChange={event => setSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                       placeholder="your-workspace"
-                      pattern="[a-z0-9-]+"
+                      pattern="[a-z0-9\-]+"
                       required
                     />
                   </label>
@@ -229,6 +325,7 @@ export default function AuthPage({
                       value={phone}
                       onChange={updatePhone}
                       placeholder="+2348012345678"
+                      pattern="\+234[789][0-9]{9}"
                       required={mode === 'enumerator'}
                     />
                   </label>
@@ -248,31 +345,9 @@ export default function AuthPage({
                         autoComplete="off"
                         value={inviteCode}
                         onChange={event => setInviteCode(event.target.value.toUpperCase())}
-                        placeholder="Enter the code from your administrator"
-                        required
+                        placeholder="Optional — leave blank to request admin approval"
                       />
                     </label>
-                    <div className="auth-inline">
-                      <label>
-                        SMS verification code
-                        <input
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          maxLength={6}
-                          value={otpCode}
-                          onChange={event => setOtpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder={otpSent ? '6-digit code' : 'Request a code first'}
-                          disabled={!otpSent || phoneVerified}
-                        />
-                      </label>
-                      <button type="button" onClick={onRequestOtp} disabled={phoneVerified}>
-                        {otpSent ? 'Resend code' : 'Send code'}
-                      </button>
-                      {otpSent && !phoneVerified && (
-                        <button type="button" onClick={onVerifyOtp}>Verify</button>
-                      )}
-                    </div>
-                    {phoneVerified && <p className="auth-success">Phone number verified.</p>}
                   </>
                 )}
               </>
@@ -291,31 +366,62 @@ export default function AuthPage({
             </label>
             <label>
               Password
-              <input
-                type="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                minLength={mode === 'login' ? undefined : 10}
-                value={password}
-                onChange={event => setPassword(event.target.value)}
-                placeholder={mode === 'login' ? 'Enter your password' : 'At least 10 characters'}
-                required
-              />
+              <span className="auth-password-control">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  minLength={mode === 'login' ? undefined : mode === 'register' ? 10 : 12}
+                  value={password}
+                  onChange={event => setPassword(event.target.value)}
+                  placeholder={mode === 'login' ? 'Enter your password' : 'Enter a strong password'}
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword(value => !value)}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </span>
             </label>
+            {mode !== 'login' && (
+              <div className="auth-password-rules" aria-live="polite">
+                {passwordRequirements.map(({ label, valid }) => (
+                  <div className={valid ? 'is-valid' : ''} key={label}>
+                    <span aria-hidden="true">{valid ? '✓' : '○'}</span>
+                    {label}
+                  </div>
+                ))}
+                <p>
+                  {mode === 'register'
+                    ? 'Workspace setup also requires at least 10 characters.'
+                    : 'Join requests require 12+ characters, upper and lower case, a number, and a symbol.'}
+                </p>
+              </div>
+            )}
 
             {error && <p className="auth-error" role="alert">{error}</p>}
 
-            <button className="auth-primary" type="submit" disabled={submitting}>
+            <button
+              className="auth-primary"
+              type="submit"
+              disabled={submitting || !formIsValid}
+              aria-busy={submitting}
+            >
               {submitting
-                ? 'Please wait…'
+                ? <><span className="auth-spinner" aria-hidden="true" />Please wait…</>
                 : mode === 'login'
                   ? 'Sign in to workspace'
                   : mode === 'register'
                     ? 'Create workspace'
-                    : phoneVerified
-                      ? 'Create enumerator account'
-                      : 'Verify your phone to continue'}
+                    : inviteCode.trim()
+                      ? 'Join workspace'
+                      : 'Request administrator approval'}
             </button>
           </form>
+          </>}
 
           {message && <p className="auth-success" role="status">{message}</p>}
           <p className="auth-security-note">

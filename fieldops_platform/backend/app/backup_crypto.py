@@ -114,9 +114,9 @@ def main() -> None:
     parser.add_argument("encrypted_backup")
     parser.add_argument("output_archive")
     args = parser.parse_args()
-    key_text = os.environ.get("BACKUP_ENCRYPTION_KEY")
-    if not key_text:
-        parser.error("Set BACKUP_ENCRYPTION_KEY to the retained backup key before decryption")
+    from .config import settings
+
+    key_text = os.environ.get("BACKUP_ENCRYPTION_KEY") or settings.backup_encryption_key
     decrypt_backup(args.encrypted_backup, args.output_archive, decode_backup_key(key_text))
 
 

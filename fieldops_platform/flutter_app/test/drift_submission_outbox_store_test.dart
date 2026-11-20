@@ -4,6 +4,7 @@ import 'package:cmrg_data_collect/data/cached_offline_database_provider.dart';
 import 'package:cmrg_data_collect/data/drift_interview_draft_store.dart';
 import 'package:cmrg_data_collect/data/drift_offline_media_outbox_store.dart';
 import 'package:cmrg_data_collect/data/drift_submission_outbox_store.dart';
+import 'package:cmrg_data_collect/data/drift_submitted_interview_archive_store.dart';
 import 'package:cmrg_data_collect/data/interview_draft_store.dart';
 import 'package:cmrg_data_collect/data/offline_database.dart';
 import 'package:cmrg_data_collect/data/submission_outbox.dart';
@@ -13,6 +14,7 @@ void main() {
   late Directory directory;
   late CachedOfflineDatabaseProvider databaseProvider;
   late DriftSubmissionOutboxStore outbox;
+  late DriftSubmittedInterviewArchiveStore archive;
   late DriftOfflineMediaOutboxStore mediaOutbox;
   late DriftInterviewDraftStore drafts;
 
@@ -30,6 +32,7 @@ void main() {
       ),
     );
     outbox = DriftSubmissionOutboxStore(databaseProvider.call);
+    archive = DriftSubmittedInterviewArchiveStore(databaseProvider.call);
     mediaOutbox = DriftOfflineMediaOutboxStore(databaseProvider.call);
     drafts = DriftInterviewDraftStore(databaseProvider.call);
   });
@@ -229,6 +232,61 @@ void main() {
       expect(await drafts.read(key), isNull);
     },
   );
+
+  test('keeps server-accepted submissions in the local sent archive', () async {
+    final submission = await enqueue();
+    final media = await mediaOutbox.enqueue(
+      userId: 42,
+      instanceId: submission.instanceId,
+      mediaKey: 'offline-photo-1',
+      questionName: 'respondent_photo',
+      fileName: 'respondent.jpg',
+      contentType: 'image/jpeg',
+      bytes: [1, 2, 3],
+    );
+    await archive.recordAccepted(
+      submission,
+      serverSubmissionId: 91,
+      answers: const {
+        'name': 'Ada',
+        'photo': {'media_id': 4},
+      },
+      media: [media],
+    );
+
+    final archived = await archive.forUser(42);
+    final archivedMedia = await archive.mediaForSubmission(
+      userId: 42,
+      instanceId: submission.instanceId,
+    );
+
+    expect(archived, hasLength(1));
+    expect(archived.single.serverSubmissionId, 91);
+    expect(archived.single.instanceId, submission.instanceId);
+    expect(archived.single.answers, {
+      'name': 'Ada',
+      'photo': {'media_id': 4},
+    });
+    expect(archivedMedia, hasLength(1));
+    expect(archivedMedia.single.fileName, 'respondent.jpg');
+    expect(archivedMedia.single.bytes, [1, 2, 3]);
+    await outbox.complete(submission);
+    expect(
+      await mediaOutbox.forSubmission(
+        userId: 42,
+        instanceId: submission.instanceId,
+      ),
+      isEmpty,
+    );
+    expect(
+      (await archive.mediaForSubmission(
+        userId: 42,
+        instanceId: submission.instanceId,
+      )).single.bytes,
+      [1, 2, 3],
+    );
+    expect(await archive.forUser(19), isEmpty);
+  });
 
   test('keeps submissions isolated by account', () async {
     await enqueue();

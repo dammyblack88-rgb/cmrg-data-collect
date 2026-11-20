@@ -1,4 +1,3 @@
-import base64
 import os
 import secrets
 import subprocess
@@ -19,31 +18,35 @@ class ProductionStartupTests(unittest.TestCase):
                 "DATABASE_URL": "postgresql+psycopg://runtime:masked@127.0.0.1:1/cmrg?sslmode=require",
                 "DATABASE_REQUIRE_TLS": "true",
                 "ENVIRONMENT": "production",
-                "SECRET_KEY": secrets.token_urlsafe(32),
-                "OWNER_EMAIL": "owner@example.invalid",
-                "PUBLIC_APP_URL": "https://collect.example.invalid",
                 "CORS_ORIGINS": "https://collect.example.invalid",
-                "SMTP_HOST": "smtppro.zoho.com",
-                "SMTP_PORT": "465",
-                "SMTP_SECURE": "true",
-                "SMTP_USER": "mailer@example.invalid",
-                "SMTP_PASSWORD": "test-only-secret",
-                "SMTP_FROM_NAME": "CMRG Data Collect",
-                "SMTP_FROM_EMAIL": "mailer@example.invalid",
-                "SMTP_AUTH_REQUIRED": "true",
-                "SMTP_STARTTLS": "false",
-                "BACKUP_ENCRYPTION_KEY": base64.urlsafe_b64encode(
-                    secrets.token_bytes(32)
-                ).decode("ascii").rstrip("="),
-                "BACKUP_TEMP_DIR": str(Path(directory) / "tmp"),
+                "DATA_DIR": str(Path(directory) / "data"),
+                "SECRETS_FILE": str(Path(directory) / "data" / ".secrets.json"),
                 "UPLOAD_DIR": str(Path(directory) / "uploads"),
                 "PYTHONPATH": str(BACKEND_DIR),
             })
-            for variable in ("DATABASE_HOST", "DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD"):
+            for variable in (
+                "DATABASE_HOST",
+                "DATABASE_NAME",
+                "DATABASE_USER",
+                "DATABASE_PASSWORD",
+                "SECRET_KEY",
+                "JWT_SECRET",
+                "SESSION_SECRET",
+                "BACKUP_ENCRYPTION_KEY",
+                "SMTP_HOST",
+                "SMTP_USER",
+                "SMTP_PASSWORD",
+                "SMTP_FROM_EMAIL",
+                "PUBLIC_APP_URL",
+            ):
                 environment.pop(variable, None)
 
             result = subprocess.run(
-                [sys.executable, "-c", "import app.main"],
+                [
+                    sys.executable,
+                    "-c",
+                    "import app.main; app.main.validate_runtime_configuration()",
+                ],
                 cwd=BACKEND_DIR,
                 env=environment,
                 capture_output=True,
@@ -51,11 +54,12 @@ class ProductionStartupTests(unittest.TestCase):
                 check=False,
             )
 
-        self.assertEqual(
-            result.returncode,
-            0,
-            "Importing the production API must not connect to PostgreSQL or alter its schema.",
-        )
+            self.assertEqual(
+                result.returncode,
+                0,
+                "Production configuration must work without SMTP or manually supplied signing keys, without connecting to PostgreSQL.",
+            )
+            self.assertTrue((Path(directory) / "data" / ".secrets.json").is_file())
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import L from 'leaflet';
 import './SituationRoom.css';
 import './SituationRoomMap.css';
 import './SituationRoomCharts.css';
+import './SituationRoomLocation.css';
 import './FieldIncidents.css';
 import SubmissionMediaReview from './SubmissionMediaReview.jsx';
 import FieldMessenger from './FieldMessenger.jsx';
@@ -294,6 +295,8 @@ export default function SituationRoom({
   const [loadError, setLoadError] = useState('');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [mapSearchInput, setMapSearchInput] = useState('');
+  const [mapSearch, setMapSearch] = useState('');
   const [mapProjectId, setMapProjectId] = useState('');
   const [mapHours, setMapHours] = useState('168');
   const [boundaryEnforced, setBoundaryEnforced] = useState(false);
@@ -307,6 +310,11 @@ export default function SituationRoom({
   const [incidentNotes, setIncidentNotes] = useState({});
   const [syncLatencyMs, setSyncLatencyMs] = useState(null);
   const [focusedInterview, setFocusedInterview] = useState(null);
+  const [selectedInterview, setSelectedInterview] = useState(null);
+  const [selectedLocation, setSelectedLocation] = useState(null);
+  const [locationError, setLocationError] = useState('');
+  const [loadingLocation, setLoadingLocation] = useState(false);
+  const locationRequestId = useRef(0);
   const [messengerOpen, setMessengerOpen] = useState(false);
   const [messengerTarget, setMessengerTarget] = useState(null);
   const [messengerRequestKey, setMessengerRequestKey] = useState(0);
@@ -332,22 +340,9 @@ export default function SituationRoom({
     try {
       const result = await apiRef.current('/api/situation-room/dashboard');
       const incidentResult = await apiRef.current('/api/situation-room/incidents?limit=100');
-      const mapQuery = new URLSearchParams({ hours: mapHours });
-      if (mapProjectId) mapQuery.set('project_id', mapProjectId);
-      const mapResult = await apiRef.current(
-        `/api/situation-room/map-data?${mapQuery.toString()}`,
-      );
       setServerClockOffset(Date.parse(result.generated_at) - Date.now());
       setDashboard(result);
       setIncidents(incidentResult.items || []);
-      setMapData(mapResult);
-      const selectedBoundary = mapResult.boundaries?.find(
-        boundary => boundary.project_id === Number(mapProjectId),
-      );
-      if (boundaryProjectSelectionRef.current !== mapProjectId) {
-        boundaryProjectSelectionRef.current = mapProjectId;
-        setBoundaryEnforced(Boolean(selectedBoundary?.enforced));
-      }
       setLocations(previous => {
         const latest = new Map();
         const activeIds = new Set(result.enumerators.map(person => person.user_id));
@@ -371,13 +366,48 @@ export default function SituationRoom({
       setSyncLatencyMs(Math.round(performance.now() - startedAt));
       setLoading(false);
     }
-  }, [mapHours, mapProjectId, setLocations]);
+  }, [setLocations]);
+
+  const refreshMapData = useCallback(async () => {
+    try {
+      const mapQuery = new URLSearchParams({ hours: mapHours });
+      if (mapProjectId) mapQuery.set('project_id', mapProjectId);
+      if (mapSearch) mapQuery.set('search', mapSearch);
+      const mapResult = await apiRef.current(
+        `/api/situation-room/map-data?${mapQuery.toString()}`,
+      );
+      setMapData(mapResult);
+      const selectedBoundary = mapResult.boundaries?.find(
+        boundary => boundary.project_id === Number(mapProjectId),
+      );
+      if (boundaryProjectSelectionRef.current !== mapProjectId) {
+        boundaryProjectSelectionRef.current = mapProjectId;
+        setBoundaryEnforced(Boolean(selectedBoundary?.enforced));
+      }
+    } catch (error) {
+      setLoadError(`Could not load map data: ${error.message}`);
+    }
+  }, [mapHours, mapProjectId, mapSearch]);
 
   useEffect(() => {
     refresh();
     const timer = window.setInterval(refresh, 30000);
     return () => window.clearInterval(timer);
   }, [refresh, refreshKey]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setMapSearch(mapSearchInput.trim()),
+      250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [mapSearchInput]);
+
+  useEffect(() => {
+    refreshMapData();
+    const timer = window.setInterval(refreshMapData, 30000);
+    return () => window.clearInterval(timer);
+  }, [refreshMapData, refreshKey]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 10000);
@@ -412,7 +442,15 @@ export default function SituationRoom({
   const mappedEnumerators = enumerators.filter(
     person => person.latitude != null && person.longitude != null,
   );
-  const mappedIncidents = incidents.filter(item => item.latitude != null && item.longitude != null);
+  const visibleMappedEnumerators = mapSearch
+    ? mappedEnumerators.filter(person => person.name?.toLowerCase().includes(mapSearch.toLowerCase()))
+    : mappedEnumerators;
+  const visibleEnumerators = mapSearch
+    ? enumerators.filter(person => person.name?.toLowerCase().includes(mapSearch.toLowerCase()))
+    : enumerators;
+  const mappedIncidents = mapSearch
+    ? []
+    : incidents.filter(item => item.latitude != null && item.longitude != null);
   const mappedInterviews = (mapData?.interviews || []).filter(
     item => item.latitude != null && item.longitude != null,
   );
@@ -427,15 +465,21 @@ export default function SituationRoom({
   const boundaryMapPoints = projectBoundaries.flatMap(boundary =>
     boundaryCoordinates(boundary.geojson),
   );
-  const mapPoints = [
-    ...mappedEnumerators.map(person => [person.latitude, person.longitude]),
-    ...mappedIncidents.map(item => [item.latitude, item.longitude]),
-    ...mappedInterviews.map(item => [item.latitude, item.longitude]),
-    ...boundaryMapPoints,
-  ];
+  const mapPoints = mapSearch
+    ? [
+      ...visibleMappedEnumerators.map(person => [person.latitude, person.longitude]),
+      ...mappedInterviews.map(item => [item.latitude, item.longitude]),
+    ]
+    : [
+      ...mappedEnumerators.map(person => [person.latitude, person.longitude]),
+      ...mappedIncidents.map(item => [item.latitude, item.longitude]),
+      ...mappedInterviews.map(item => [item.latitude, item.longitude]),
+      ...boundaryMapPoints,
+    ];
   const pointKey = [
-    ...mappedEnumerators.map(person => `${person.user_id}:${person.latitude}:${person.longitude}`),
-    ...mappedIncidents.map(item => `incident-${item.id}:${item.latitude}:${item.longitude}`),
+    mapSearch,
+    ...visibleMappedEnumerators.map(person => `${person.user_id}:${person.latitude}:${person.longitude}`),
+    ...(mapSearch ? [] : mappedIncidents.map(item => `incident-${item.id}:${item.latitude}:${item.longitude}`)),
     ...mappedInterviews.map(item => `interview-${item.id}:${item.latitude}:${item.longitude}`),
     ...projectBoundaries.map(boundary => `boundary-${boundary.project_id}:${JSON.stringify(boundary.geojson)}`),
   ].join('|');
@@ -463,10 +507,25 @@ export default function SituationRoom({
     ? incidents.filter(item => item.status === incidentFilter)
     : incidents;
 
-  const focusInterview = interview => {
+  const focusInterview = async interview => {
+    const requestId = ++locationRequestId.current;
     setFocusedInterview(interview);
+    setSelectedInterview(interview);
+    setSelectedLocation(null);
+    setLocationError('');
+    setLoadingLocation(true);
     setMapHours('168');
     mapPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    try {
+      const location = await apiRef.current(
+        `/api/submissions/${interview.id}/location`,
+      );
+      if (requestId === locationRequestId.current) setSelectedLocation(location);
+    } catch (error) {
+      if (requestId === locationRequestId.current) setLocationError(error.message);
+    } finally {
+      if (requestId === locationRequestId.current) setLoadingLocation(false);
+    }
   };
 
   const openMessenger = (enumeratorId, submission = null) => {
@@ -613,20 +672,17 @@ export default function SituationRoom({
           <SubmissionTrendChart points={dashboard?.analytics?.daily_received} />
         </section>
         <section className="panel situation-chart-panel situation-coverage-panel">
-          <h3>Global Research Coverage</h3>
-          <div className="situation-africa-coverage">
-            <div className="situation-africa-globe" aria-label="West Africa coverage visualization">
-              <span className="situation-africa-core" />
-              <span className="situation-africa-ring ring-a" />
-              <span className="situation-africa-ring ring-b" />
-              <span className="situation-africa-origin origin-a" />
-              <span className="situation-africa-origin origin-b" />
-              <span className="situation-africa-origin origin-c" />
-            </div>
+          <h3>Live field coverage</h3>
+          <div className="situation-live-coverage">
+            <p className="situation-coverage-note">
+              Counts use server-received project, location, and submission data.
+              Live locations require enumerator sharing and may be delayed by
+              device connectivity or permissions.
+            </p>
             <div className="situation-coverage-stats">
-              <div><strong>{(mapData?.projects || []).length}</strong><span>states / projects</span></div>
-              <div><strong>{mappedEnumerators.length}</strong><span>active locations</span></div>
-              <div><strong>{stats.gps_captured ?? 0}</strong><span>GPS evidence points</span></div>
+              <div><strong>{(mapData?.projects || []).length}</strong><span>projects in map data</span></div>
+              <div><strong>{mappedEnumerators.length}</strong><span>enumerators with GPS</span></div>
+              <div><strong>{stats.gps_captured ?? 0}</strong><span>GPS-tagged submissions</span></div>
             </div>
           </div>
         </section>
@@ -645,6 +701,17 @@ export default function SituationRoom({
           <button className="secondary" onClick={refresh} disabled={loading}>Refresh positions</button>
         </div>
         <div className="situation-map-controls">
+          <label className="situation-map-search">
+            Search locations
+            <input
+              type="search"
+              maxLength={120}
+              value={mapSearchInput}
+              onChange={event => setMapSearchInput(event.target.value)}
+              placeholder="Landmark, LGA/state, enumerator, household ID, access code"
+              aria-label="Search map by location, landmark, LGA, state, enumerator, household ID, or access code"
+            />
+          </label>
           <label>
             Project
             <select
@@ -710,6 +777,11 @@ export default function SituationRoom({
             Export GeoJSON
           </button>
         </div>
+        {mapSearch && (
+          <p className="situation-map-message" role="status">
+            {mappedInterviews.length + visibleMappedEnumerators.length} matching map result(s) in the selected time period.
+          </p>
+        )}
         {boundaryMessage && <p className="situation-map-message" role="status">{boundaryMessage}</p>}
         <div className="situation-map-layout">
           <div className="situation-map">
@@ -734,7 +806,7 @@ export default function SituationRoom({
                     key={`boundary-${boundary.project_id}`}
                     data={boundary.geojson}
                     style={{
-                      color: boundary.enforced ? '#b4232f' : '#1565c0',
+                      color: boundary.enforced ? '#F04E45' : '#667085',
                       weight: 2,
                       fillOpacity: 0.12,
                     }}
@@ -745,7 +817,7 @@ export default function SituationRoom({
                     key={`trail-${trail.user_id}`}
                     positions={trail.points.map(point => [point.latitude, point.longitude])}
                     pathOptions={{
-                      color: '#35d5e5',
+                      color: '#10B981',
                       weight: 3,
                       opacity: 0.8,
                       dashArray: '8 10',
@@ -753,7 +825,7 @@ export default function SituationRoom({
                     }}
                   />
                 ))}
-                {mappedEnumerators.map(person => (
+                {visibleMappedEnumerators.map(person => (
                   <Marker
                     key={person.user_id}
                     position={[person.latitude, person.longitude]}
@@ -784,7 +856,7 @@ export default function SituationRoom({
                       radius={14}
                       pathOptions={{
                         className: 'situation-interview-radar',
-                        color: '#38d6e6',
+                        color: '#F04E45',
                         fillOpacity: 0,
                         opacity: 0.75,
                         weight: 2,
@@ -808,9 +880,10 @@ export default function SituationRoom({
                         <strong>{interview.outlet_code || `Interview #${interview.id}`}</strong>
                         {interview.outlet_code && <> · Submission #{interview.id}</>}<br />
                         {interview.form_title} · {interview.enumerator_name}<br />
-                        {(interview.state || interview.region) && (
-                          <>{[interview.state, interview.region].filter(Boolean).join(' · ')}<br /></>
+                        {[interview.landmark, interview.lga, interview.state, interview.region].filter(Boolean).length > 0 && (
+                          <>{[interview.landmark, interview.lga, interview.state, interview.region].filter(Boolean).join(' · ')}<br /></>
                         )}
+                        {interview.household_id && <>Household: {interview.household_id}<br /></>}
                         {interview.source_username && <>Source username: {interview.source_username}<br /></>}
                         {interview.review_status.replaceAll('_', ' ')}<br />
                         {interview.quality_flags?.length
@@ -818,6 +891,13 @@ export default function SituationRoom({
                           : null}
                         GPS ±{interview.accuracy == null ? '—' : `${Math.round(interview.accuracy)}m`}
                         <br />
+                        <button
+                          type="button"
+                          className="situation-message-button"
+                          onClick={() => focusInterview(interview)}
+                        >
+                          Inspect location
+                        </button>
                         <button
                           type="button"
                           className="situation-message-button"
@@ -848,11 +928,15 @@ export default function SituationRoom({
                 ))}
               </MapContainer>
             ) : (
-              <div className="situation-map-empty">No GPS positions or interview locations received yet.</div>
+              <div className="situation-map-empty">
+                {mapSearch
+                  ? 'No mapped interviews or enumerators match this search.'
+                  : 'No GPS positions or interview locations received yet.'}
+              </div>
             )}
           </div>
           <div className="situation-enumerator-list" aria-label="Enumerator locations">
-            {enumerators.length ? enumerators.map(person => (
+            {visibleEnumerators.length ? visibleEnumerators.map(person => (
               <article className={`situation-enumerator ${person.tracking_status}`} key={person.user_id}>
                 <span className="situation-status-dot" aria-hidden="true" />
                 <div>
@@ -867,10 +951,69 @@ export default function SituationRoom({
                 <span className="situation-battery">{person.battery == null ? '—' : `${person.battery}%`}</span>
               </article>
             )) : (
-              <div className="situation-map-empty">No active enumerators in this workspace.</div>
+              <div className="situation-map-empty">
+                {mapSearch ? 'No enumerators match this search.' : 'No active enumerators in this workspace.'}
+              </div>
             )}
           </div>
         </div>
+        {selectedInterview && (
+          <aside className="situation-location-inspector" aria-label="Submission location details">
+            <div className="section-head">
+              <div>
+              <h4>Submission #{selectedInterview.id} location</h4>
+              <p className="muted">
+                {selectedInterview.enumerator_name} · {selectedInterview.form_title}
+              </p>
+              </div>
+              <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                locationRequestId.current += 1;
+                setSelectedInterview(null);
+                setSelectedLocation(null);
+                setLocationError('');
+              }}
+              >
+              Close
+              </button>
+            </div>
+            {loadingLocation && <p role="status">Loading precise location details…</p>}
+            {locationError && <p className="situation-error" role="alert">{locationError}</p>}
+            <dl className="situation-location-details">
+              <dt>Latitude</dt>
+              <dd>{Number(selectedLocation?.latitude ?? selectedInterview.latitude).toFixed(6)}</dd>
+              <dt>Longitude</dt>
+              <dd>{Number(selectedLocation?.longitude ?? selectedInterview.longitude).toFixed(6)}</dd>
+              <dt>GPS accuracy</dt>
+              <dd>
+              {(selectedLocation?.accuracy ?? selectedInterview.accuracy) == null
+                ? 'Unavailable'
+                : `±${Number(selectedLocation?.accuracy ?? selectedInterview.accuracy).toFixed(1)} meters`}
+              </dd>
+              <dt>Closest street / town landmark</dt>
+              <dd>{selectedLocation?.landmark || selectedInterview.landmark || 'Not available'}</dd>
+              <dt>LGA / State</dt>
+              <dd>
+              {[selectedLocation?.lga || selectedInterview.lga, selectedLocation?.state || selectedInterview.state]
+                .filter(Boolean).join(' · ') || 'Not provided'}
+              </dd>
+              <dt>Household ID</dt>
+              <dd>{selectedInterview.household_id || 'Not provided'}</dd>
+              <dt>Geocoding</dt>
+              <dd>
+              {selectedLocation?.geocoding_status === 'reverse_geocoded'
+                ? 'Reverse geocoded by the configured CMRG service'
+                : selectedLocation?.geocoding_status === 'field_reported'
+                  ? 'Landmark supplied with the interview; private reverse geocoder is not configured'
+                  : selectedLocation?.geocoding_status === 'no_result'
+                    ? 'The configured service found no nearby address'
+                    : 'Configure CMRG_REVERSE_GEOCODER_URL for private reverse geocoding. Respondent coordinates are not sent to public geocoders.'}
+              </dd>
+            </dl>
+          </aside>
+        )}
       </section>
 
       <section className="panel situation-incidents-panel">

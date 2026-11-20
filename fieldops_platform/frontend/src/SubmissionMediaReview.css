@@ -62,3 +62,24 @@
   gap: 8px;
   margin-top: 10px;
 }
+
+.audio-review-status {
+  display: inline-flex;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: #edf0f4;
+  color: #596270;
+  font-size: 0.8rem;
+  text-transform: capitalize;
+}
+
+.audio-review-status.verified {
+  background: #e8f6ed;
+  color: #227447;
+}
+
+.audio-review-status.issue {
+  background: #fff0f1;
+  color: #a21c2c;
+}

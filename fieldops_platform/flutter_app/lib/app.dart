@@ -20,18 +20,28 @@ import 'data/interview_timing.dart';
 import 'data/identity_capture_outbox.dart';
 import 'data/field_messenger_store.dart';
 import 'data/location_tracking.dart';
+import 'core/theme/app_theme_mode_store.dart';
+import 'core/theme/cmrg_theme.dart';
+import 'core/widgets/cmrg_brand_logo.dart';
+import 'core/widgets/field_guide_dialog.dart';
 import 'field_messenger_screen.dart';
 import 'data/models.dart';
+import 'data/offline_field_export.dart';
 import 'data/offline_media_outbox.dart';
 import 'data/offline_collection_store.dart';
+import 'data/offline_session_store.dart';
+import 'data/project_access_code.dart';
 import 'data/picked_media_cleanup.dart';
 import 'data/submission_outbox.dart';
 import 'data/submission_sync_service.dart';
+import 'data/submitted_interview_archive.dart';
 import 'data/xlsform_expression.dart';
 import 'map/field_map_screen.dart';
 import 'identity_verification_screen.dart';
+import 'features/splash/splash_screen.dart';
 
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
 class CmrgDataCollectApp extends StatefulWidget {
   const CmrgDataCollectApp({
@@ -40,24 +50,30 @@ class CmrgDataCollectApp extends StatefulWidget {
     this.draftStore,
     this.offlineCollectionStore,
     this.submissionOutbox,
+    this.submittedInterviewArchive,
     this.mediaOutbox,
     this.identityCaptureOutbox,
     this.locationHistoryStore,
     this.ensureOfflineKey,
     this.readOfflineKey,
     this.fieldMessengerStore,
+    this.offlineSessionStore,
+    this.themeModeStore,
   });
 
   final CmrgApi api;
   final InterviewDraftStore? draftStore;
   final OfflineCollectionStore? offlineCollectionStore;
   final SubmissionOutboxStore? submissionOutbox;
+  final SubmittedInterviewArchiveStore? submittedInterviewArchive;
   final OfflineMediaOutboxStore? mediaOutbox;
   final IdentityCaptureOutboxStore? identityCaptureOutbox;
   final LocationHistoryStore? locationHistoryStore;
   final Future<String> Function(int userId)? ensureOfflineKey;
   final Future<String?> Function(int userId)? readOfflineKey;
   final FieldMessengerStore? fieldMessengerStore;
+  final OfflineSessionStore? offlineSessionStore;
+  final AppThemeModeStore? themeModeStore;
 
   @override
   State<CmrgDataCollectApp> createState() => _CmrgDataCollectAppState();
@@ -66,35 +82,109 @@ class CmrgDataCollectApp extends StatefulWidget {
 class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
   UserProfile? _user;
   String? _restoreError;
+  String? _themeError;
   bool _loading = true;
+  bool _splashComplete = false;
+  late final AppThemeModeStore _themeModeStore;
+  ThemeMode _themeMode = ThemeMode.light;
 
   @override
   void initState() {
     super.initState();
+    _themeModeStore = widget.themeModeStore ?? MemoryAppThemeModeStore();
     _restoreSession();
+    _restoreThemeMode();
   }
 
-  Future<void> _restoreSession() async {
+  Future<void> _restoreThemeMode() async {
     try {
-      final user = await widget.api.restoreSession();
-      if (!mounted) return;
-      setState(() {
-        _user = user;
-        _loading = false;
-      });
+      final savedMode = await _themeModeStore.read();
+      if (mounted && savedMode != null) {
+        setState(() => _themeMode = savedMode);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _restoreError = error.toString();
-        _loading = false;
+        _themeError = 'Appearance preference could not be loaded: $error';
       });
     }
   }
 
-  void _authenticated(UserProfile user) {
+  Future<void> _toggleThemeMode() async {
+    final mode = _themeMode == ThemeMode.dark
+        ? ThemeMode.light
+        : ThemeMode.dark;
+    setState(() => _themeMode = mode);
+    try {
+      await _themeModeStore.write(mode);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _themeError =
+            'Appearance changed for this session, but could not be saved: $error';
+      });
+    }
+  }
+
+  Future<void> _restoreSession() async {
+    UserProfile? user;
+    String? notice;
+    try {
+      user = await widget.api.restoreSession();
+      if (user != null && widget.offlineSessionStore != null) {
+        try {
+          await widget.offlineSessionStore!.cache(user);
+        } catch (error) {
+          notice =
+              'Signed in, but the encrypted offline session could not be saved: $error';
+        }
+      }
+    } catch (error) {
+      if (error is ApiException && error.isConnectivityFailure) {
+        try {
+          user = await widget.offlineSessionStore?.readLast();
+          notice = user == null
+              ? 'The CMRG server is unavailable and no saved session is available on this device.'
+              : 'Offline mode: using the last saved session and assigned work. Changes sync when a connection is restored.';
+        } catch (storageError) {
+          notice =
+              'The server is unavailable and the encrypted offline session could not be opened: $storageError';
+        }
+      } else {
+        notice = error.toString();
+        if (error is ApiException &&
+            (error.statusCode == 401 || error.statusCode == 403)) {
+          try {
+            await widget.offlineSessionStore?.clearLast();
+          } catch (storageError) {
+            notice =
+                '$notice The saved offline session could not be cleared: $storageError';
+          }
+        }
+      }
+    }
+    if (!mounted) return;
     setState(() {
       _user = user;
-      _restoreError = null;
+      _restoreError = notice;
+      _loading = false;
+    });
+  }
+
+  Future<void> _authenticated(UserProfile user) async {
+    String? notice;
+    if (widget.offlineSessionStore != null) {
+      try {
+        await widget.offlineSessionStore!.cache(user);
+      } catch (error) {
+        notice =
+            'Signed in, but the encrypted offline session could not be saved: $error';
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _user = user;
+      _restoreError = notice;
     });
   }
 
@@ -105,6 +195,13 @@ class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
     } catch (error) {
       errorMessage =
           'Signed out on this device, but server logout could not be confirmed: $error';
+    }
+    try {
+      await widget.offlineSessionStore?.clearLast();
+    } catch (error) {
+      errorMessage = errorMessage == null
+          ? 'Signed out, but the saved offline session could not be cleared: $error'
+          : '$errorMessage The saved offline session could not be cleared: $error';
     }
     if (!mounted) return;
     setState(() {
@@ -118,26 +215,24 @@ class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
     return MaterialApp(
       title: 'CMRG Data Collect',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFB4232F),
-          surface: const Color(0xFFFAF9F6),
-        ),
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFFFAF9F6),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-          fillColor: Colors.white,
-        ),
-      ),
-      home: _loading
-          ? const _LoadingScreen()
+      theme: cmrgTheme(Brightness.light),
+      darkTheme: cmrgTheme(Brightness.dark),
+      themeMode: _themeMode,
+      home: _loading || !_splashComplete
+          ? SplashScreen(
+              onAnimationComplete: () {
+                if (mounted && !_splashComplete) {
+                  setState(() => _splashComplete = true);
+                }
+              },
+            )
           : _user == null
           ? AuthScreen(
               api: widget.api,
               onAuthenticated: _authenticated,
-              initialError: _restoreError,
+              initialError: _restoreError ?? _themeError,
+              themeMode: _themeMode,
+              onThemeModeChanged: _toggleThemeMode,
             )
           : AssignmentsScreen(
               api: widget.api,
@@ -146,33 +241,17 @@ class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
               draftStore: widget.draftStore,
               offlineCollectionStore: widget.offlineCollectionStore,
               submissionOutbox: widget.submissionOutbox,
+              submittedInterviewArchive: widget.submittedInterviewArchive,
               mediaOutbox: widget.mediaOutbox,
               identityCaptureOutbox: widget.identityCaptureOutbox,
               locationHistoryStore: widget.locationHistoryStore,
               ensureOfflineKey: widget.ensureOfflineKey,
               readOfflineKey: widget.readOfflineKey,
               fieldMessengerStore: widget.fieldMessengerStore,
+              sessionNotice: _restoreError ?? _themeError,
+              themeMode: _themeMode,
+              onThemeModeChanged: _toggleThemeMode,
             ),
-    );
-  }
-}
-
-class _LoadingScreen extends StatelessWidget {
-  const _LoadingScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Checking your CMRG session…'),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -183,11 +262,15 @@ class AuthScreen extends StatefulWidget {
     required this.api,
     required this.onAuthenticated,
     this.initialError,
+    this.themeMode = ThemeMode.light,
+    this.onThemeModeChanged,
   });
 
   final CmrgApi api;
-  final ValueChanged<UserProfile> onAuthenticated;
+  final FutureOr<void> Function(UserProfile) onAuthenticated;
   final String? initialError;
+  final ThemeMode themeMode;
+  final Future<void> Function()? onThemeModeChanged;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -217,12 +300,16 @@ class _AuthScreenState extends State<AuthScreen> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
+  final _workspaceSlugController = TextEditingController(text: 'cmrg');
+  final _workspaceCodeController = TextEditingController();
+  final _apiBaseUrlController = TextEditingController();
   final _reasonController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   bool _requestingAccess = false;
   bool _rememberDevice = false;
   bool _submitting = false;
+  bool _savingServerUrl = false;
   bool _obscurePassword = true;
   String _department = _departments[1];
   String _requestedRole = _requestedRoles[0];
@@ -233,6 +320,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void initState() {
     super.initState();
     _error = widget.initialError;
+    _apiBaseUrlController.text = widget.api.baseUri?.origin ?? '';
   }
 
   @override
@@ -240,6 +328,9 @@ class _AuthScreenState extends State<AuthScreen> {
     _nameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
+    _workspaceSlugController.dispose();
+    _workspaceCodeController.dispose();
+    _apiBaseUrlController.dispose();
     _reasonController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -255,32 +346,69 @@ class _AuthScreenState extends State<AuthScreen> {
     });
     try {
       if (_requestingAccess) {
-        await widget.api.requestAccess({
-          'full_name': _nameController.text.trim(),
-          'email': _emailController.text.trim(),
-          'confirm_email': _emailController.text.trim(),
-          'phone': _phoneController.text.trim(),
-          'department': _department,
-          'requested_role': _requestedRole,
-          'reason': _reasonController.text.trim(),
-          'password': _passwordController.text,
-          'confirm_password': _confirmPasswordController.text,
-        });
-        setState(() {
-          _notice = 'Access request submitted. Check your email to verify your address; a CMRG administrator must approve the request.';
-        });
+        if (_requestedRole == 'Enumerator') {
+          final result = await widget.api.register(
+            organizationName: 'CMRG Data Collect',
+            organizationSlug: _workspaceSlugController.text,
+            fullName: _nameController.text,
+            email: _emailController.text,
+            phone: _phoneController.text,
+            password: _passwordController.text,
+            inviteCode: _workspaceCodeController.text,
+          );
+          if (result.user != null) {
+            await widget.onAuthenticated(result.user!);
+          } else {
+            setState(() => _notice = result.message);
+          }
+        } else {
+          await widget.api.requestAccess({
+            'full_name': _nameController.text.trim(),
+            'email': _emailController.text.trim(),
+            'confirm_email': _emailController.text.trim(),
+            'phone': _phoneController.text.trim(),
+            'department': _department,
+            'requested_role': _requestedRole,
+            'reason': _reasonController.text.trim(),
+            'password': _passwordController.text,
+            'confirm_password': _confirmPasswordController.text,
+          });
+          setState(() {
+            _notice = 'Access request submitted. A CMRG administrator can approve it in the Situation Room.';
+          });
+        }
       } else {
         final user = await widget.api.login(
           email: _emailController.text,
           password: _passwordController.text,
           rememberDevice: _rememberDevice,
         );
-        widget.onAuthenticated(user);
+        await widget.onAuthenticated(user);
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _saveServerUrl() async {
+    setState(() {
+      _savingServerUrl = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.api.configureBaseUrl(_apiBaseUrlController.text);
+      if (mounted) {
+        setState(
+          () => _notice = 'CMRG server address saved securely on this device.',
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _savingServerUrl = false);
     }
   }
 
@@ -324,7 +452,7 @@ class _AuthScreenState extends State<AuthScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
               child: Card(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 elevation: 1,
                 child: Padding(
                   padding: const EdgeInsets.all(28),
@@ -333,8 +461,36 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const _BrandHeader(),
+                        _BrandHeader(
+                          themeMode: widget.themeMode,
+                          onThemeModeChanged: widget.onThemeModeChanged,
+                        ),
                         const SizedBox(height: 28),
+                        TextFormField(
+                          key: const Key('api-base-url'),
+                          controller: _apiBaseUrlController,
+                          keyboardType: TextInputType.url,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'CMRG server URL',
+                            hintText: 'https://your-service.up.railway.app',
+                            prefixIcon: Icon(Icons.cloud_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          key: const Key('save-api-base-url'),
+                          onPressed: _savingServerUrl ? null : _saveServerUrl,
+                          child: _savingServerUrl
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Save server address'),
+                        ),
+                        const SizedBox(height: 18),
                         Text(
                           _requestingAccess
                               ? 'Request CMRG access'
@@ -345,7 +501,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         const SizedBox(height: 8),
                         Text(
                           _requestingAccess
-                              ? 'Access requests are email-verified and reviewed by a CMRG administrator.'
+                              ? 'Access requests are reviewed by a CMRG administrator.'
                               : 'Sign in with the account provided for your CMRG workspace.',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
@@ -360,7 +516,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             controller: _nameController,
                             textCapitalization: TextCapitalization.words,
                             autofillHints: const [AutofillHints.name],
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Full name',
                               prefixIcon: Icon(Icons.person_outline),
                             ),
@@ -383,6 +539,33 @@ class _AuthScreenState extends State<AuthScreen> {
                           validator: _validateEmail,
                         ),
                         if (_requestingAccess) ...[
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            key: const Key('workspace-slug'),
+                            controller: _workspaceSlugController,
+                            autocorrect: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Workspace slug',
+                              prefixIcon: Icon(Icons.workspaces_outlined),
+                            ),
+                            validator: (value) =>
+                                !RegExp(r'^[a-z0-9-]{2,100}$')
+                                    .hasMatch((value ?? '').trim())
+                                ? 'Enter the workspace slug supplied by CMRG.'
+                                : null,
+                          ),
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            key: const Key('workspace-access-code'),
+                            controller: _workspaceCodeController,
+                            autocorrect: false,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(
+                              labelText: 'Workspace access code (optional)',
+                              helperText: 'Without a code, an administrator must approve your request.',
+                              prefixIcon: Icon(Icons.key_outlined),
+                            ),
+                          ),
                           const SizedBox(height: 14),
                           TextFormField(
                             key: const Key('access-phone'),
@@ -575,7 +758,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                         const SizedBox(height: 10),
                         const Text(
-                          'A requested role is not active until your email is verified and CMRG approves the request.',
+                          'Workspace access codes activate enumerator accounts immediately. Without a code, an administrator must approve the request.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.black54, fontSize: 12),
                         ),
@@ -620,48 +803,31 @@ class _AuthScreenState extends State<AuthScreen> {
 int utf8Length(String value) => utf8.encode(value).length;
 
 class _BrandHeader extends StatelessWidget {
-  const _BrandHeader();
+  const _BrandHeader({
+    required this.themeMode,
+    required this.onThemeModeChanged,
+  });
+
+  final ThemeMode themeMode;
+  final Future<void> Function()? onThemeModeChanged;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Container(
-          width: 46,
-          height: 46,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: const Color(0xFFB4232F),
-            borderRadius: BorderRadius.circular(13),
-          ),
-          child: const Text(
-            'C',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 28,
-              fontWeight: FontWeight.w800,
+        const Expanded(child: CmrgBrandLogo(compact: true)),
+        if (onThemeModeChanged != null)
+          IconButton(
+            tooltip: themeMode == ThemeMode.dark
+                ? 'Switch to light mode'
+                : 'Switch to dark mode',
+            onPressed: onThemeModeChanged,
+            icon: Icon(
+              themeMode == ThemeMode.dark
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
             ),
           ),
-        ),
-        const SizedBox(width: 12),
-        const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'CMRG DATA COLLECT',
-              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.6),
-            ),
-            SizedBox(height: 2),
-            Text(
-              'REAL PEOPLE · REAL DATA',
-              style: TextStyle(
-                color: Colors.black54,
-                fontSize: 10,
-                letterSpacing: 0.8,
-              ),
-            ),
-          ],
-        ),
       ],
     );
   }
@@ -699,12 +865,16 @@ class AssignmentsScreen extends StatefulWidget {
     this.draftStore,
     this.offlineCollectionStore,
     this.submissionOutbox,
+    this.submittedInterviewArchive,
     this.mediaOutbox,
     this.identityCaptureOutbox,
     this.locationHistoryStore,
     this.ensureOfflineKey,
     this.readOfflineKey,
     this.fieldMessengerStore,
+    this.sessionNotice,
+    this.themeMode = ThemeMode.light,
+    this.onThemeModeChanged,
   });
 
   final CmrgApi api;
@@ -713,12 +883,16 @@ class AssignmentsScreen extends StatefulWidget {
   final InterviewDraftStore? draftStore;
   final OfflineCollectionStore? offlineCollectionStore;
   final SubmissionOutboxStore? submissionOutbox;
+  final SubmittedInterviewArchiveStore? submittedInterviewArchive;
   final OfflineMediaOutboxStore? mediaOutbox;
   final IdentityCaptureOutboxStore? identityCaptureOutbox;
   final LocationHistoryStore? locationHistoryStore;
   final Future<String> Function(int userId)? ensureOfflineKey;
   final Future<String?> Function(int userId)? readOfflineKey;
   final FieldMessengerStore? fieldMessengerStore;
+  final String? sessionNotice;
+  final ThemeMode themeMode;
+  final Future<void> Function()? onThemeModeChanged;
 
   @override
   State<AssignmentsScreen> createState() => _AssignmentsScreenState();
@@ -731,6 +905,9 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
   final FieldMessengerStore _sessionMessengerStore =
       MemoryFieldMessengerStore();
   List<Assignment> _assignments = const [];
+  List<_DraftAssignment> _draftAssignments = const [];
+  List<QueuedSubmission> _queuedSubmissions = const [];
+  List<ArchivedSubmission> _archivedSubmissions = const [];
   String? _error;
   String? _outboxError;
   String? _outboxStatus;
@@ -738,7 +915,11 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
   bool _loggingOut = false;
   bool _usingOfflineSnapshot = false;
   bool _syncingOutbox = false;
+  bool _connectivityEventSeen = false;
+  bool _wasBackgrounded = false;
+  bool _assignmentRefreshAttempted = false;
   int _selectedTab = 0;
+  List<ConnectivityResult>? _lastConnectivity;
   int _pendingSubmissionCount = 0;
   int _needsAttentionCount = 0;
   List<QueuedSubmission> _attentionSubmissions = const [];
@@ -762,11 +943,24 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
         store: outbox,
         api: widget.api,
         mediaOutbox: widget.mediaOutbox,
+        archiveStore: widget.submittedInterviewArchive,
       );
       _refreshOutboxStatus();
+      unawaited(_refreshSubmittedArchive());
       _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
         (results) {
-          if (results.any((result) => result != ConnectivityResult.none)) {
+          if (!_connectivityEventSeen) {
+            _connectivityEventSeen = true;
+            _lastConnectivity = results;
+            return;
+          }
+          final wasOffline =
+              _lastConnectivity?.contains(ConnectivityResult.none) ?? false;
+          final isOnline = results.any(
+            (result) => result != ConnectivityResult.none,
+          );
+          _lastConnectivity = results;
+          if (wasOffline && isOnline) {
             _syncOutbox();
           }
         },
@@ -778,23 +972,9 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
           }
         },
       );
-      Connectivity().checkConnectivity().then(
-        (results) {
-          if (results.any((result) => result != ConnectivityResult.none)) {
-            _syncOutbox();
-          }
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (mounted) {
-            setState(
-              () => _outboxError = 'Could not check connectivity: $error',
-            );
-          }
-        },
-      );
     }
     unawaited(_ensureOfflineKey());
-    _loadAssignments();
+    _loadInitialAssignmentsFromCache();
   }
 
   Future<void> _ensureOfflineKey() async {
@@ -854,14 +1034,22 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
         ),
       );
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         _showMessage('Could not read the offline key: $error', isError: true);
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _syncOutbox();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _wasBackgrounded = true;
+    } else if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      _wasBackgrounded = false;
+      _syncOutbox();
+    }
   }
 
   @override
@@ -881,6 +1069,8 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       setState(() {
         _pendingSubmissionCount = pending.length;
         _attentionSubmissions = attention;
+        _queuedSubmissions = [...pending, ...attention]
+          ..sort((left, right) => right.createdAt.compareTo(left.createdAt));
         _needsAttentionCount = attention.length;
         if (pending.isNotEmpty) _outboxStatus = null;
       });
@@ -911,6 +1101,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
             : null;
       });
       await _refreshOutboxStatus();
+      await _refreshSubmittedArchive();
     } catch (error) {
       if (mounted) {
         setState(() => _outboxError = 'Submission sync failed: $error');
@@ -937,6 +1128,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
   }
 
   Future<bool> _loadAssignments({bool showLoading = true}) async {
+    _assignmentRefreshAttempted = true;
     if (showLoading && mounted) {
       setState(() {
         _loading = true;
@@ -964,6 +1156,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
           _usingOfflineSnapshot = false;
         });
       }
+      await _refreshDraftAssignments();
       return true;
     } catch (error) {
       if (error is ApiException &&
@@ -1001,6 +1194,80 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
     }
   }
 
+  Future<void> _loadInitialAssignmentsFromCache() async {
+    final store = widget.offlineCollectionStore;
+    if (widget.user.role != 'enumerator' || store == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final saved = await store.readAssignments(widget.user.id);
+      if (!mounted) return;
+      setState(() {
+        _assignments = saved ?? const [];
+        _usingOfflineSnapshot = saved != null;
+        _loading = false;
+      });
+      await _refreshDraftAssignments();
+      await _refreshSubmittedArchive();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Could not load the saved offline assignments: $error';
+        });
+      }
+    }
+  }
+
+  Future<void> _refreshDraftAssignments() async {
+    final store = widget.draftStore;
+    if (store == null || widget.user.role != 'enumerator') return;
+    try {
+      final drafts = <_DraftAssignment>[];
+      for (final assignment in _assignments) {
+        final versionId = assignment.formVersionId;
+        if (versionId == null) continue;
+        final key = InterviewDraftKey(
+          userId: widget.user.id,
+          assignmentId: assignment.id,
+          formId: assignment.formId,
+          versionId: versionId,
+        );
+        final draft = await store.read(key);
+        if (draft != null) {
+          drafts.add(_DraftAssignment(assignment: assignment, draft: draft));
+        }
+      }
+      if (mounted) setState(() => _draftAssignments = drafts);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Could not load saved drafts: $error');
+      }
+    }
+  }
+
+  Future<void> _refreshSubmittedArchive() async {
+    final store = widget.submittedInterviewArchive;
+    if (store == null || widget.user.role != 'enumerator') return;
+    try {
+      final submissions = await store.forUser(widget.user.id);
+      if (mounted) setState(() => _archivedSubmissions = submissions);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _outboxError = 'Could not load sent forms: $error');
+      }
+    }
+  }
+
+  Future<void> _refreshLocalFolders() async {
+    await Future.wait([
+      _refreshOutboxStatus(),
+      _refreshDraftAssignments(),
+      _refreshSubmittedArchive(),
+    ]);
+  }
+
   Future<void> _openQuestionnaire(Assignment assignment) async {
     final versionId = assignment.formVersionId;
     if (versionId == null) {
@@ -1034,6 +1301,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       ),
     );
     await _refreshOutboxStatus();
+    await _refreshDraftAssignments();
   }
 
   Future<void> _openIdentityVerification(Assignment assignment) async {
@@ -1086,12 +1354,435 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
       );
   }
 
+  String get _enumeratorFolderTitle => switch (_selectedTab) {
+    1 => 'Edit Saved Form',
+    2 => 'Send Finalized Form',
+    3 => 'View Sent Form',
+    4 => 'Get Blank Form / Updates',
+    _ => 'Fill Blank Form',
+  };
+
+  Widget _buildDraftFolder() {
+    if (_draftAssignments.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No saved drafts are available for the assigned forms on this device.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _refreshDraftAssignments,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: _draftAssignments.length,
+        itemBuilder: (context, index) {
+          final entry = _draftAssignments[index];
+          return Card(
+            child: ListTile(
+              leading: const Icon(Icons.edit_note_outlined),
+              title: Text(entry.assignment.formTitle),
+              subtitle: Text(
+                '${entry.assignment.projectName} · ${entry.draft.answers.length} saved answer(s) · '
+                '${_formatLocalTime(entry.draft.startedAt)}',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _openQuestionnaire(entry.assignment),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildQueueFolder() {
+    final canExport =
+        widget.submissionOutbox != null ||
+        widget.submittedInterviewArchive != null;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _syncingOutbox || _submissionSyncService == null
+                    ? null
+                    : _syncOutbox,
+                icon: _syncingOutbox
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.sync),
+                label: Text(_syncingOutbox ? 'Syncing…' : 'Sync now'),
+              ),
+              OutlinedButton.icon(
+                onPressed: canExport
+                    ? () => _exportOfflineData(asZip: false)
+                    : null,
+                icon: const Icon(Icons.table_view_outlined),
+                label: const Text('Export CSV'),
+              ),
+              OutlinedButton.icon(
+                onPressed: canExport
+                    ? () => _exportOfflineData(asZip: true)
+                    : null,
+                icon: const Icon(Icons.archive_outlined),
+                label: const Text('Export ZIP'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _queuedSubmissions.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'The local submission queue is empty.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: _queuedSubmissions.length,
+                  itemBuilder: (context, index) {
+                    final submission = _queuedSubmissions[index];
+                    return Card(
+                      child: ListTile(
+                        leading: Icon(
+                          submission.needsAttention
+                              ? Icons.warning_amber_outlined
+                              : Icons.cloud_upload_outlined,
+                          color: submission.needsAttention
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
+                        title: Text('Submission ${submission.instanceId}'),
+                        subtitle: Text(
+                          submission.lastError ??
+                              '${submission.answers.length} answer(s) · '
+                                  '${_formatLocalTime(submission.createdAt)}',
+                        ),
+                        trailing: submission.needsAttention
+                            ? TextButton(
+                                onPressed: _syncingOutbox
+                                    ? null
+                                    : () => _retryNeedsAttention(submission),
+                                child: const Text('Retry'),
+                              )
+                            : const Text('Queued'),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSentFolder() {
+    final store = widget.submittedInterviewArchive;
+    if (store == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'A durable sent-form archive is unavailable on this platform.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    if (_archivedSubmissions.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'No server-accepted submissions are archived on this device yet.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _refreshSubmittedArchive,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Refresh archive'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _refreshSubmittedArchive,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: _archivedSubmissions.length,
+        itemBuilder: (context, index) {
+          final submission = _archivedSubmissions[index];
+          final assignment = _assignmentById(submission.assignmentId);
+          return Card(
+            child: ExpansionTile(
+              leading: const Icon(Icons.task_alt, color: Color(0xFF16845D)),
+              title: Text(assignment?.formTitle ?? 'Sent form'),
+              subtitle: Text(
+                'Server receipt #${submission.serverSubmissionId} · '
+                '${_formatLocalTime(submission.acknowledgedAt)}',
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SelectableText(
+                    const JsonEncoder.withIndent('  ')
+                        .convert(submission.answers),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildUpdatesFolder() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Assignment updates are checked only when you request them. Open an assigned form to download or refresh its pinned questionnaire version.',
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: _loading ? null : _loadAssignments,
+          icon: const Icon(Icons.download),
+          label: const Text('Get Blank Form / Updates'),
+        ),
+        const SizedBox(height: 16),
+        for (final assignment in _assignments)
+          Card(
+            child: ListTile(
+              title: Text(assignment.formTitle),
+              subtitle: Text(
+                '${assignment.projectName} · ${assignment.status}',
+              ),
+              trailing: const Icon(Icons.download_outlined),
+              onTap: () => _openQuestionnaire(assignment),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Assignment? _assignmentById(int assignmentId) {
+    for (final assignment in _assignments) {
+      if (assignment.id == assignmentId) return assignment;
+    }
+    return null;
+  }
+
+  String _formatLocalTime(DateTime value) =>
+      value.toLocal().toString().substring(0, 16);
+
+  Future<void> _exportOfflineData({required bool asZip}) async {
+    final format = asZip ? 'ZIP' : 'CSV';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Export local field data?'),
+        content: Text(
+          asZip
+              ? 'The ZIP includes the CSV and locally stored attachments referenced by included submissions. Exported respondent information and media must be kept private.'
+              : 'The CSV can contain respondent information. Keep the exported file private. Media files are not included.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('Export $format'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final pending = await widget.submissionOutbox?.pendingForUser(
+        widget.user.id,
+      );
+      final attention = await widget.submissionOutbox?.needsAttentionForUser(
+        widget.user.id,
+      );
+      final archived = await widget.submittedInterviewArchive?.forUser(
+        widget.user.id,
+      );
+      final rows = <List<String>>[
+        [
+          'record_type',
+          'server_submission_id',
+          'instance_id',
+          'assignment_id',
+          'form_id',
+          'form_version_id',
+          'created_at',
+          'answers_json',
+        ],
+      ];
+      final zipMedia = <QueuedOfflineMedia>[];
+      for (final submission in [...?pending, ...?attention]) {
+        rows.add([
+          submission.needsAttention ? 'needs_attention' : 'queued',
+          '',
+          submission.instanceId,
+          '${submission.assignmentId}',
+          '${submission.formId}',
+          '${submission.versionId}',
+          submission.createdAt.toUtc().toIso8601String(),
+          jsonEncode(submission.answers),
+        ]);
+        if (asZip) {
+          zipMedia.addAll(
+            await _referencedMediaForQueuedSubmission(submission),
+          );
+        }
+      }
+      for (final submission in archived ?? const <ArchivedSubmission>[]) {
+        rows.add([
+          'sent',
+          '${submission.serverSubmissionId}',
+          submission.instanceId,
+          '${submission.assignmentId}',
+          '${submission.formId}',
+          '${submission.versionId}',
+          submission.acknowledgedAt.toUtc().toIso8601String(),
+          jsonEncode(submission.answers),
+        ]);
+        if (asZip) {
+          final archiveStore = widget.submittedInterviewArchive;
+          if (archiveStore == null) {
+            throw StateError(
+              'The sent-form archive is unavailable for exporting media.',
+            );
+          }
+          zipMedia.addAll(
+            await archiveStore.mediaForSubmission(
+              userId: widget.user.id,
+              instanceId: submission.instanceId,
+            ),
+          );
+        }
+      }
+      final csv = rows.map((row) => row.map(_csvCell).join(',')).join('\r\n');
+      final timestamp =
+          'cmrg_field_export_${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}';
+      final csvFilename = '$timestamp.csv';
+      final filename = asZip ? '$timestamp.zip' : csvFilename;
+      final csvBytes = Uint8List.fromList(utf8.encode(csv));
+      final exportBytes = asZip
+          ? buildOfflineFieldZip(
+              csvFilename: csvFilename,
+              csvBytes: csvBytes,
+              media: zipMedia,
+            )
+          : csvBytes;
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          title: 'CMRG offline field data',
+          subject: 'CMRG offline field data export',
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(exportBytes),
+              mimeType: asZip ? 'application/zip' : 'text/csv',
+              name: filename,
+            ),
+          ],
+          fileNameOverrides: [filename],
+        ),
+      );
+      if (!mounted) return;
+      if (result.status == ShareResultStatus.unavailable) {
+        _showMessage(
+          '$format sharing is unavailable on this device.',
+          isError: true,
+        );
+      } else if (result.status == ShareResultStatus.dismissed) {
+        _showMessage('$format export was cancelled.');
+      } else {
+        _showMessage(
+          asZip
+              ? '$format export shared with ${zipMedia.length} referenced attachment(s). The encrypted local copies remain on this device.'
+              : '$format export shared. Media files were not included.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          'Could not export local field data as $format: $error',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<List<QueuedOfflineMedia>> _referencedMediaForQueuedSubmission(
+    QueuedSubmission submission,
+  ) async {
+    final store = widget.mediaOutbox;
+    final media = store == null
+        ? const <QueuedOfflineMedia>[]
+        : await store.forSubmission(
+            userId: submission.userId,
+            instanceId: submission.instanceId,
+          );
+    return resolveReferencedSubmissionMedia(
+      answers: submission.answers,
+      availableMedia: media,
+    );
+  }
+
+  String _csvCell(String value) {
+    final safeValue = RegExp(r'^\s*[=+\-@]').hasMatch(value)
+        ? "'$value"
+        : value;
+    return '"${safeValue.replaceAll('"', '""')}"';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CMRG Data Collect'),
+        title: const CmrgBrandLogo(compact: true),
         actions: [
+          IconButton(
+            tooltip: 'Open CMRG field guide',
+            onPressed: () => FieldGuideDialog.show(context),
+            icon: const Icon(Icons.help_outline),
+          ),
+          if (widget.onThemeModeChanged != null)
+            IconButton(
+              tooltip: widget.themeMode == ThemeMode.dark
+                  ? 'Switch to light mode'
+                  : 'Switch to dark mode',
+              onPressed: widget.onThemeModeChanged,
+              icon: Icon(
+                widget.themeMode == ThemeMode.dark
+                    ? Icons.light_mode_outlined
+                    : Icons.dark_mode_outlined,
+              ),
+            ),
           if (widget.readOfflineKey != null)
             IconButton(
               tooltip: 'View / Copy My Offline Key',
@@ -1121,6 +1812,23 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
                 );
               },
               icon: const Icon(Icons.folder_outlined),
+            ),
+          if (widget.user.role == 'enumerator')
+            IconButton(
+              tooltip: 'Messages',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => FieldMessengerScreen(
+                      api: widget.api,
+                      user: widget.user,
+                      store:
+                          widget.fieldMessengerStore ?? _sessionMessengerStore,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.chat_bubble_outline),
             ),
           IconButton(
             tooltip: 'Field map',
@@ -1161,235 +1869,271 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
               selectedIndex: _selectedTab,
               onDestinationSelected: (index) {
                 setState(() => _selectedTab = index);
+                unawaited(_refreshLocalFolders());
               },
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.assignment_outlined),
                   selectedIcon: Icon(Icons.assignment),
-                  label: 'Field work',
+                  label: 'Fill',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.chat_bubble_outline),
-                  selectedIcon: Icon(Icons.chat_bubble),
-                  label: 'Messages',
+                  icon: Icon(Icons.edit_note_outlined),
+                  selectedIcon: Icon(Icons.edit_note),
+                  label: 'Drafts',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.outbox_outlined),
+                  selectedIcon: Icon(Icons.outbox),
+                  label: 'Queue',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.task_alt_outlined),
+                  selectedIcon: Icon(Icons.task_alt),
+                  label: 'Sent',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.download_outlined),
+                  selectedIcon: Icon(Icons.download),
+                  label: 'Updates',
                 ),
               ],
             )
           : null,
-      body: widget.user.role == 'enumerator' && _selectedTab == 1
-          ? FieldMessengerScreen(
-              api: widget.api,
-              user: widget.user,
-              store: widget.fieldMessengerStore ?? _sessionMessengerStore,
-            )
-          : SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _canManage
-                                  ? 'Field assignments'
-                                  : 'My assignments',
-                              style: Theme.of(context).textTheme.headlineSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${widget.user.name} · ${widget.user.role.replaceAll('_', ' ')} · ${widget.user.organizationName}',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ],
-                        ),
+                      Text(
+                        _canManage
+                            ? 'Field assignments'
+                            : _enumeratorFolderTitle,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
-                      if (widget.user.role == 'enumerator')
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: FieldTelemetryHeader(
-                            gpsStatus: 'GPS captured on interview',
-                            gpsAccuracy: null,
-                            gpsLocked: false,
-                            gpsAcquiring: false,
-                            vaultReady:
-                                widget.offlineCollectionStore != null &&
-                                widget.ensureOfflineKey != null,
-                            syncConfigured: _submissionSyncService != null,
-                            syncing: _syncingOutbox,
-                            pendingCount: _pendingSubmissionCount,
-                          ),
-                        ),
-                      if (_error != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
-                          ),
-                          child: _MessageBox(message: _error!, isError: true),
-                        ),
-                      if (_usingOfflineSnapshot)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
-                          ),
-                          child: _MessageBox(
-                            message: 'Offline: showing the last saved assignment list. Recent server changes may not be included.',
-                            isError: false,
-                          ),
-                        ),
-                      if (_submissionSyncService != null &&
-                          (_pendingSubmissionCount > 0 ||
-                              _needsAttentionCount > 0 ||
-                              _syncingOutbox ||
-                              _outboxStatus != null ||
-                              _outboxError != null))
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _MessageBox(
-                                message:
-                                    _outboxError ??
-                                    _outboxStatus ??
-                                    '$_pendingSubmissionCount submission(s) waiting to sync. '
-                                        '$_needsAttentionCount need supervisor review.',
-                                isError:
-                                    _outboxError != null ||
-                                    _needsAttentionCount > 0,
-                              ),
-                              for (final submission in _attentionSubmissions)
-                                Card(
-                                  child: ListTile(
-                                    title: Text(
-                                      'Submission ${submission.instanceId}',
-                                    ),
-                                    subtitle: Text(
-                                      submission.lastError ?? 'The server requires this submission to be reviewed.',
-                                    ),
-                                    trailing: TextButton(
-                                      onPressed: _syncingOutbox
-                                          ? null
-                                          : () => _retryNeedsAttention(
-                                              submission,
-                                            ),
-                                      child: const Text('Retry unchanged'),
-                                    ),
-                                  ),
-                                ),
-                              if (_pendingSubmissionCount > 0)
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    onPressed: _syncingOutbox
-                                        ? null
-                                        : _syncOutbox,
-                                    icon: const Icon(Icons.sync),
-                                    label: Text(
-                                      _syncingOutbox ? 'Syncing…' : 'Sync now',
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      if (_loading)
-                        const Expanded(
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else if (_assignments.isEmpty)
-                        const Expanded(
-                          child: Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text(
-                                'No assignments are available for this account yet.',
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        Expanded(
-                          child: RefreshIndicator(
-                            onRefresh: _loadAssignments,
-                            child: ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                              itemCount: _assignments.length,
-                              itemBuilder: (context, index) {
-                                final assignment = _assignments[index];
-                                return AssignmentCard(
-                                  key: ValueKey(assignment.id),
-                                  assignment: assignment,
-                                  canManage: _canManage,
-                                  onOpenQuestionnaire: () =>
-                                      _openQuestionnaire(assignment),
-                                  onCaptureIdentity:
-                                      widget.user.role == 'enumerator' &&
-                                          assignment.status == 'active'
-                                      ? () => _openIdentityVerification(
-                                          assignment,
-                                        )
-                                      : null,
-                                  onSaveInstructions: (value) => _mutate(
-                                    () => widget.api.updateAssignment(
-                                      assignment.id,
-                                      instructions: value,
-                                    ),
-                                    successMessage:
-                                        'Assignment instructions saved.',
-                                  ),
-                                  onAcknowledge: () => _mutate(
-                                    () => widget.api.acknowledgeInstructions(
-                                      assignment.id,
-                                    ),
-                                    successMessage:
-                                        'Instructions acknowledged.',
-                                  ),
-                                  onChangeStatus: (status) => _mutate(
-                                    () => widget.api.updateAssignment(
-                                      assignment.id,
-                                      status: status,
-                                    ),
-                                    successMessage:
-                                        'Assignment status updated.',
-                                  ),
-                                  onChangeTarget: (count) => _mutate(
-                                    () => widget.api.updateAssignment(
-                                      assignment.id,
-                                      targetCount: count,
-                                    ),
-                                    successMessage: 'Interview target updated.',
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
-                        child: Text(
-                          'Android stores assigned forms, drafts, GPS metadata, and queued submissions in an encrypted local database. Browser offline storage is not enabled. Continuous GPS tracking and advanced questionnaire logic remain incomplete.',
-                          style: TextStyle(color: Colors.black54, fontSize: 12),
-                        ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${widget.user.name} · ${widget.user.role.replaceAll('_', ' ')} · ${widget.user.organizationName}',
+                        style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ],
                   ),
                 ),
-              ),
+                if (widget.sessionNotice != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: _MessageBox(
+                      message: widget.sessionNotice!,
+                      isError: false,
+                    ),
+                  ),
+                if (widget.user.role == 'enumerator')
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: FieldTelemetryHeader(
+                      gpsStatus: widget.user.trackingEnabled
+                          ? 'Location sharing enabled · open Field map'
+                          : 'GPS captured when requested by a form',
+                      gpsAccuracy: null,
+                      gpsLocked: false,
+                      gpsAcquiring: false,
+                      vaultReady:
+                          widget.offlineCollectionStore != null &&
+                          widget.ensureOfflineKey != null,
+                      syncConfigured: _submissionSyncService != null,
+                      syncing: _syncingOutbox,
+                      pendingCount: _pendingSubmissionCount,
+                      onOpenFieldMap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => FieldMapScreen(
+                              api: widget.api,
+                              user: widget.user,
+                              assignments: _assignments,
+                              locationHistoryStore: widget.locationHistoryStore,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    child: _MessageBox(message: _error!, isError: true),
+                  ),
+                if (_usingOfflineSnapshot)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    child: _MessageBox(
+                      message: 'Offline: showing the last saved assignment list. Recent server changes may not be included.',
+                      isError: false,
+                    ),
+                  ),
+                if (_submissionSyncService != null &&
+                    (_pendingSubmissionCount > 0 ||
+                        _needsAttentionCount > 0 ||
+                        _syncingOutbox ||
+                        _outboxStatus != null ||
+                        _outboxError != null))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _MessageBox(
+                          message:
+                              _outboxError ??
+                              _outboxStatus ??
+                              '$_pendingSubmissionCount submission(s) waiting to sync. '
+                                  '$_needsAttentionCount need supervisor review.',
+                          isError:
+                              _outboxError != null || _needsAttentionCount > 0,
+                        ),
+                        for (final submission in _attentionSubmissions)
+                          Card(
+                            child: ListTile(
+                              title: Text(
+                                'Submission ${submission.instanceId}',
+                              ),
+                              subtitle: Text(
+                                submission.lastError ?? 'The server requires this submission to be reviewed.',
+                              ),
+                              trailing: TextButton(
+                                onPressed: _syncingOutbox
+                                    ? null
+                                    : () => _retryNeedsAttention(submission),
+                                child: const Text('Retry unchanged'),
+                              ),
+                            ),
+                          ),
+                        if (_pendingSubmissionCount > 0)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: _syncingOutbox ? null : _syncOutbox,
+                              icon: const Icon(Icons.sync),
+                              label: Text(
+                                _syncingOutbox ? 'Syncing…' : 'Sync now',
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (_loading && (_selectedTab == 0 || _selectedTab == 4))
+                  const Expanded(
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (widget.user.role == 'enumerator' && _selectedTab == 1)
+                  Expanded(child: _buildDraftFolder())
+                else if (widget.user.role == 'enumerator' && _selectedTab == 2)
+                  Expanded(child: _buildQueueFolder())
+                else if (widget.user.role == 'enumerator' && _selectedTab == 3)
+                  Expanded(child: _buildSentFolder())
+                else if (widget.user.role == 'enumerator' && _selectedTab == 4)
+                  Expanded(child: _buildUpdatesFolder())
+                else if (_assignments.isEmpty)
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _assignmentRefreshAttempted
+                              ? 'No assignments are available for this account yet.'
+                              : 'No assigned forms are saved on this device yet. Tap Refresh assignments when online to load your work.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  )
+                else if (_selectedTab == 0 || _canManage)
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: _loadAssignments,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                        itemCount: _assignments.length,
+                        itemBuilder: (context, index) {
+                          final assignment = _assignments[index];
+                          return AssignmentCard(
+                            key: ValueKey(assignment.id),
+                            assignment: assignment,
+                            canManage: _canManage,
+                            onOpenQuestionnaire: () =>
+                                _openQuestionnaire(assignment),
+                            onCaptureIdentity:
+                                widget.user.role == 'enumerator' &&
+                                    assignment.status == 'active'
+                                ? () => _openIdentityVerification(assignment)
+                                : null,
+                            onSaveInstructions: (value) => _mutate(
+                              () => widget.api.updateAssignment(
+                                assignment.id,
+                                instructions: value,
+                              ),
+                              successMessage: 'Assignment instructions saved.',
+                            ),
+                            onAcknowledge: () => _mutate(
+                              () => widget.api.acknowledgeInstructions(
+                                assignment.id,
+                              ),
+                              successMessage: 'Instructions acknowledged.',
+                            ),
+                            onChangeStatus: (status) => _mutate(
+                              () => widget.api.updateAssignment(
+                                assignment.id,
+                                status: status,
+                              ),
+                              successMessage: 'Assignment status updated.',
+                            ),
+                            onChangeTarget: (count) => _mutate(
+                              () => widget.api.updateAssignment(
+                                assignment.id,
+                                targetCount: count,
+                              ),
+                              successMessage: 'Interview target updated.',
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Text(
+                    'Android stores assigned forms, drafts, GPS metadata, and queued submissions in an encrypted local database. Browser offline storage is not enabled. Location sharing depends on device permissions and is not guaranteed after the app is killed.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
             ),
+          ),
+        ),
+      ),
     );
   }
+}
+
+class _DraftAssignment {
+  const _DraftAssignment({required this.assignment, required this.draft});
+
+  final Assignment assignment;
+  final InterviewDraft draft;
 }
 
 class FieldTelemetryHeader extends StatelessWidget {
@@ -1403,6 +2147,7 @@ class FieldTelemetryHeader extends StatelessWidget {
     required this.syncConfigured,
     required this.syncing,
     required this.pendingCount,
+    this.onOpenFieldMap,
   });
 
   final String gpsStatus;
@@ -1413,12 +2158,12 @@ class FieldTelemetryHeader extends StatelessWidget {
   final bool syncConfigured;
   final bool syncing;
   final int pendingCount;
+  final VoidCallback? onOpenFieldMap;
 
   @override
   Widget build(BuildContext context) {
-    final gpsColor = gpsLocked
-        ? const Color(0xFF12845C)
-        : const Color(0xFF137C9A);
+    final colors = Theme.of(context).colorScheme;
+    final gpsColor = gpsLocked ? cmrgEmerald : colors.primary;
     final syncLabel = !syncConfigured
         ? 'Sync unavailable'
         : syncing
@@ -1430,14 +2175,14 @@ class FieldTelemetryHeader extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF2F9FC),
-        border: Border.all(color: const Color(0xFFC8E7EF)),
+        color: colors.surface,
+        border: Border.all(color: colors.outlineVariant),
         borderRadius: BorderRadius.circular(14),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x10137C9A),
+            color: colors.shadow.withAlpha(20),
             blurRadius: 16,
-            offset: Offset(0, 5),
+            offset: const Offset(0, 5),
           ),
         ],
       ),
@@ -1452,10 +2197,7 @@ class FieldTelemetryHeader extends StatelessWidget {
                   alignment: Alignment.center,
                   children: [
                     if (gpsAcquiring)
-                      const CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFF18AFC1),
-                      ),
+                      const CmrgDataMatrix(squareSize: 5, gap: 2),
                     Icon(
                       gpsLocked ? Icons.gps_fixed : Icons.gps_not_fixed,
                       color: gpsColor,
@@ -1472,7 +2214,6 @@ class FieldTelemetryHeader extends StatelessWidget {
                     const Text(
                       'FIELD TELEMETRY',
                       style: TextStyle(
-                        color: Color(0xFF58758A),
                         fontSize: 9,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1.2,
@@ -1499,10 +2240,14 @@ class FieldTelemetryHeader extends StatelessWidget {
               _TelemetryStatusBadge(
                 icon: vaultReady ? Icons.shield_outlined : Icons.shield,
                 label: vaultReady ? 'VAULT SECURED' : 'VAULT UNAVAILABLE',
-                color: vaultReady
-                    ? const Color(0xFF16845D)
-                    : const Color(0xFF9B5E20),
+                color: vaultReady ? cmrgEmerald : colors.error,
               ),
+              if (onOpenFieldMap != null)
+                IconButton(
+                  tooltip: 'Open live field map',
+                  onPressed: onOpenFieldMap,
+                  icon: const Icon(Icons.map_outlined),
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1521,20 +2266,19 @@ class FieldTelemetryHeader extends StatelessWidget {
                 icon: syncing ? Icons.sync : Icons.cloud_done_outlined,
                 label: syncLabel,
                 color: !syncConfigured
-                    ? const Color(0xFF6D7F8F)
+                    ? colors.onSurfaceVariant
                     : syncing || pendingCount > 0
-                    ? const Color(0xFFB36B16)
-                    : const Color(0xFF16845D),
+                    ? cmrgCoral
+                    : cmrgEmerald,
               ),
             ],
           ),
           if (syncing)
             const Padding(
               padding: EdgeInsets.only(top: 12),
-              child: LinearProgressIndicator(
-                minHeight: 3,
-                color: Color(0xFF16AFC2),
-                backgroundColor: Color(0xFFD8EAF0),
+              child: CmrgDataMatrixIndicator(
+                label: 'Pushing field data',
+                squareSize: 6,
               ),
             ),
         ],
@@ -1700,6 +2444,40 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
+  Future<void> _copyProjectCode(Project project) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: project.projectCode));
+      if (mounted) _showMessage('Project access code copied.');
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Could not copy the project code: $error', isError: true);
+      }
+    }
+  }
+
+  Future<void> _shareProjectCode(Project project) async {
+    try {
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          title: 'CMRG project access code',
+          text:
+              'CMRG Data Collect project access code: ${project.projectCode}\n'
+              'Project: ${project.name}\n'
+              'Workspace: ${widget.user.organizationName}\n'
+              'This code identifies the project. An approved CMRG account and '
+              'an explicit assignment are still required.',
+        ),
+      );
+      if (mounted && result.status == ShareResultStatus.unavailable) {
+        _showMessage('Sharing is unavailable. Use Copy access code instead.');
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Could not share the project code: $error', isError: true);
+      }
+    }
+  }
+
   Future<void> _updateStatus(Project project, String status) async {
     try {
       final updated = await widget.api.updateProject(
@@ -1807,6 +2585,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           project: _projects[index],
                           canManage: _canManage,
                           statuses: _statuses,
+                          onCopyAccessCode: () =>
+                              _copyProjectCode(_projects[index]),
+                          onShareAccessCode: () =>
+                              _shareProjectCode(_projects[index]),
                           onStatusChanged: (status) =>
                               _updateStatus(_projects[index], status),
                           onManageQuestionnaires: () =>
@@ -6492,10 +7274,13 @@ class _QuestionnairePreviewScreenState extends State<QuestionnairePreviewScreen>
                     gpsStatus: _capturingLocation
                         ? 'Acquiring GPS position'
                         : _capturedPosition != null
-                        ? 'GPS lock acquired'
+                        ? _capturedPosition!.accuracy < 15
+                              ? 'GPS lock acquired'
+                              : 'GPS fix captured · improve precision if possible'
                         : 'GPS not captured',
                     gpsAccuracy: _capturedPosition?.accuracy,
-                    gpsLocked: _capturedPosition != null,
+                    gpsLocked:
+                        (_capturedPosition?.accuracy ?? double.infinity) < 15,
                     gpsAcquiring: _capturingLocation,
                     vaultReady: hasSecureDraftStorage,
                     syncConfigured: widget.submissionOutbox != null,
@@ -6805,6 +7590,12 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
   final _endDateController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _codeController.text = ProjectAccessCode.generate();
+  }
+
+  @override
   void dispose() {
     _nameController.dispose();
     _codeController.dispose();
@@ -6848,8 +7639,17 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
                   key: const Key('project-code'),
                   controller: _codeController,
                   maxLength: 64,
-                  decoration: const InputDecoration(
-                    labelText: 'Project code (optional)',
+                  decoration: InputDecoration(
+                    labelText: 'Project access code',
+                    helperText: 'Identifies this project; it does not grant account access.',
+                    suffixIcon: IconButton(
+                      tooltip: 'Generate another project code',
+                      onPressed: () => setState(
+                        () =>
+                            _codeController.text = ProjectAccessCode.generate(),
+                      ),
+                      icon: const Icon(Icons.refresh),
+                    ),
                   ),
                   validator: (value) {
                     final code = value?.trim() ?? '';
@@ -6986,6 +7786,8 @@ class _ProjectCard extends StatelessWidget {
     required this.project,
     required this.canManage,
     required this.statuses,
+    required this.onCopyAccessCode,
+    required this.onShareAccessCode,
     required this.onStatusChanged,
     required this.onManageQuestionnaires,
   });
@@ -6993,6 +7795,8 @@ class _ProjectCard extends StatelessWidget {
   final Project project;
   final bool canManage;
   final List<String> statuses;
+  final VoidCallback onCopyAccessCode;
+  final VoidCallback onShareAccessCode;
   final ValueChanged<String> onStatusChanged;
   final VoidCallback onManageQuestionnaires;
 
@@ -7008,7 +7812,51 @@ class _ProjectCard extends StatelessWidget {
           children: [
             Text(project.name, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text('Code: ${project.projectCode}'),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Situation Room project access code',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    project.projectCode,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'A code identifies the project only. Approved accounts and explicit enumerator assignments are required to access surveys.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton.icon(
+                        onPressed: onCopyAccessCode,
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Copy access code'),
+                      ),
+                      TextButton.icon(
+                        onPressed: onShareAccessCode,
+                        icon: const Icon(Icons.share_outlined, size: 18),
+                        label: const Text('Share access code'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
             if (project.description.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(project.description),

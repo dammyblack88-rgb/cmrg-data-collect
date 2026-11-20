@@ -207,6 +207,651 @@ class CachedAssignmentListsCompanion
   }
 }
 
+class $CachedProjectEnumeratorAssignmentsTable
+    extends CachedProjectEnumeratorAssignments
+    with
+        TableInfo<
+          $CachedProjectEnumeratorAssignmentsTable,
+          CachedProjectEnumeratorAssignment
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedProjectEnumeratorAssignmentsTable(
+    this.attachedDatabase, [
+    this._alias,
+  ]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _assignmentIdMeta = const VerificationMeta(
+    'assignmentId',
+  );
+  @override
+  late final GeneratedColumn<int> assignmentId = GeneratedColumn<int>(
+    'assignment_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _projectIdMeta = const VerificationMeta(
+    'projectId',
+  );
+  @override
+  late final GeneratedColumn<int> projectId = GeneratedColumn<int>(
+    'project_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _formIdMeta = const VerificationMeta('formId');
+  @override
+  late final GeneratedColumn<int> formId = GeneratedColumn<int>(
+    'form_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _enumeratorIdMeta = const VerificationMeta(
+    'enumeratorId',
+  );
+  @override
+  late final GeneratedColumn<int> enumeratorId = GeneratedColumn<int>(
+    'enumerator_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    userId,
+    assignmentId,
+    projectId,
+    formId,
+    enumeratorId,
+    payload,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_project_enumerator_assignments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedProjectEnumeratorAssignment> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('assignment_id')) {
+      context.handle(
+        _assignmentIdMeta,
+        assignmentId.isAcceptableOrUnknown(
+          data['assignment_id']!,
+          _assignmentIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_assignmentIdMeta);
+    }
+    if (data.containsKey('project_id')) {
+      context.handle(
+        _projectIdMeta,
+        projectId.isAcceptableOrUnknown(data['project_id']!, _projectIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_projectIdMeta);
+    }
+    if (data.containsKey('form_id')) {
+      context.handle(
+        _formIdMeta,
+        formId.isAcceptableOrUnknown(data['form_id']!, _formIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_formIdMeta);
+    }
+    if (data.containsKey('enumerator_id')) {
+      context.handle(
+        _enumeratorIdMeta,
+        enumeratorId.isAcceptableOrUnknown(
+          data['enumerator_id']!,
+          _enumeratorIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_enumeratorIdMeta);
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, assignmentId};
+  @override
+  CachedProjectEnumeratorAssignment map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedProjectEnumeratorAssignment(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      assignmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}assignment_id'],
+      )!,
+      projectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}project_id'],
+      )!,
+      formId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}form_id'],
+      )!,
+      enumeratorId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}enumerator_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedProjectEnumeratorAssignmentsTable createAlias(String alias) {
+    return $CachedProjectEnumeratorAssignmentsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedProjectEnumeratorAssignment extends DataClass
+    implements Insertable<CachedProjectEnumeratorAssignment> {
+  final int userId;
+  final int assignmentId;
+  final int projectId;
+  final int formId;
+  final int enumeratorId;
+  final String payload;
+  const CachedProjectEnumeratorAssignment({
+    required this.userId,
+    required this.assignmentId,
+    required this.projectId,
+    required this.formId,
+    required this.enumeratorId,
+    required this.payload,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['assignment_id'] = Variable<int>(assignmentId);
+    map['project_id'] = Variable<int>(projectId);
+    map['form_id'] = Variable<int>(formId);
+    map['enumerator_id'] = Variable<int>(enumeratorId);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  CachedProjectEnumeratorAssignmentsCompanion toCompanion(bool nullToAbsent) {
+    return CachedProjectEnumeratorAssignmentsCompanion(
+      userId: Value(userId),
+      assignmentId: Value(assignmentId),
+      projectId: Value(projectId),
+      formId: Value(formId),
+      enumeratorId: Value(enumeratorId),
+      payload: Value(payload),
+    );
+  }
+
+  factory CachedProjectEnumeratorAssignment.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedProjectEnumeratorAssignment(
+      userId: serializer.fromJson<int>(json['userId']),
+      assignmentId: serializer.fromJson<int>(json['assignmentId']),
+      projectId: serializer.fromJson<int>(json['projectId']),
+      formId: serializer.fromJson<int>(json['formId']),
+      enumeratorId: serializer.fromJson<int>(json['enumeratorId']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'assignmentId': serializer.toJson<int>(assignmentId),
+      'projectId': serializer.toJson<int>(projectId),
+      'formId': serializer.toJson<int>(formId),
+      'enumeratorId': serializer.toJson<int>(enumeratorId),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  CachedProjectEnumeratorAssignment copyWith({
+    int? userId,
+    int? assignmentId,
+    int? projectId,
+    int? formId,
+    int? enumeratorId,
+    String? payload,
+  }) => CachedProjectEnumeratorAssignment(
+    userId: userId ?? this.userId,
+    assignmentId: assignmentId ?? this.assignmentId,
+    projectId: projectId ?? this.projectId,
+    formId: formId ?? this.formId,
+    enumeratorId: enumeratorId ?? this.enumeratorId,
+    payload: payload ?? this.payload,
+  );
+  CachedProjectEnumeratorAssignment copyWithCompanion(
+    CachedProjectEnumeratorAssignmentsCompanion data,
+  ) {
+    return CachedProjectEnumeratorAssignment(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      assignmentId: data.assignmentId.present
+          ? data.assignmentId.value
+          : this.assignmentId,
+      projectId: data.projectId.present ? data.projectId.value : this.projectId,
+      formId: data.formId.present ? data.formId.value : this.formId,
+      enumeratorId: data.enumeratorId.present
+          ? data.enumeratorId.value
+          : this.enumeratorId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedProjectEnumeratorAssignment(')
+          ..write('userId: $userId, ')
+          ..write('assignmentId: $assignmentId, ')
+          ..write('projectId: $projectId, ')
+          ..write('formId: $formId, ')
+          ..write('enumeratorId: $enumeratorId, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    userId,
+    assignmentId,
+    projectId,
+    formId,
+    enumeratorId,
+    payload,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedProjectEnumeratorAssignment &&
+          other.userId == this.userId &&
+          other.assignmentId == this.assignmentId &&
+          other.projectId == this.projectId &&
+          other.formId == this.formId &&
+          other.enumeratorId == this.enumeratorId &&
+          other.payload == this.payload);
+}
+
+class CachedProjectEnumeratorAssignmentsCompanion
+    extends UpdateCompanion<CachedProjectEnumeratorAssignment> {
+  final Value<int> userId;
+  final Value<int> assignmentId;
+  final Value<int> projectId;
+  final Value<int> formId;
+  final Value<int> enumeratorId;
+  final Value<String> payload;
+  final Value<int> rowid;
+  const CachedProjectEnumeratorAssignmentsCompanion({
+    this.userId = const Value.absent(),
+    this.assignmentId = const Value.absent(),
+    this.projectId = const Value.absent(),
+    this.formId = const Value.absent(),
+    this.enumeratorId = const Value.absent(),
+    this.payload = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedProjectEnumeratorAssignmentsCompanion.insert({
+    required int userId,
+    required int assignmentId,
+    required int projectId,
+    required int formId,
+    required int enumeratorId,
+    required String payload,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       assignmentId = Value(assignmentId),
+       projectId = Value(projectId),
+       formId = Value(formId),
+       enumeratorId = Value(enumeratorId),
+       payload = Value(payload);
+  static Insertable<CachedProjectEnumeratorAssignment> custom({
+    Expression<int>? userId,
+    Expression<int>? assignmentId,
+    Expression<int>? projectId,
+    Expression<int>? formId,
+    Expression<int>? enumeratorId,
+    Expression<String>? payload,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (assignmentId != null) 'assignment_id': assignmentId,
+      if (projectId != null) 'project_id': projectId,
+      if (formId != null) 'form_id': formId,
+      if (enumeratorId != null) 'enumerator_id': enumeratorId,
+      if (payload != null) 'payload': payload,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedProjectEnumeratorAssignmentsCompanion copyWith({
+    Value<int>? userId,
+    Value<int>? assignmentId,
+    Value<int>? projectId,
+    Value<int>? formId,
+    Value<int>? enumeratorId,
+    Value<String>? payload,
+    Value<int>? rowid,
+  }) {
+    return CachedProjectEnumeratorAssignmentsCompanion(
+      userId: userId ?? this.userId,
+      assignmentId: assignmentId ?? this.assignmentId,
+      projectId: projectId ?? this.projectId,
+      formId: formId ?? this.formId,
+      enumeratorId: enumeratorId ?? this.enumeratorId,
+      payload: payload ?? this.payload,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (assignmentId.present) {
+      map['assignment_id'] = Variable<int>(assignmentId.value);
+    }
+    if (projectId.present) {
+      map['project_id'] = Variable<int>(projectId.value);
+    }
+    if (formId.present) {
+      map['form_id'] = Variable<int>(formId.value);
+    }
+    if (enumeratorId.present) {
+      map['enumerator_id'] = Variable<int>(enumeratorId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedProjectEnumeratorAssignmentsCompanion(')
+          ..write('userId: $userId, ')
+          ..write('assignmentId: $assignmentId, ')
+          ..write('projectId: $projectId, ')
+          ..write('formId: $formId, ')
+          ..write('enumeratorId: $enumeratorId, ')
+          ..write('payload: $payload, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedUserSessionsTable extends CachedUserSessions
+    with TableInfo<$CachedUserSessionsTable, CachedUserSession> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedUserSessionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [userId, payload];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_user_sessions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedUserSession> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId};
+  @override
+  CachedUserSession map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedUserSession(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedUserSessionsTable createAlias(String alias) {
+    return $CachedUserSessionsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedUserSession extends DataClass
+    implements Insertable<CachedUserSession> {
+  final int userId;
+  final String payload;
+  const CachedUserSession({required this.userId, required this.payload});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  CachedUserSessionsCompanion toCompanion(bool nullToAbsent) {
+    return CachedUserSessionsCompanion(
+      userId: Value(userId),
+      payload: Value(payload),
+    );
+  }
+
+  factory CachedUserSession.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedUserSession(
+      userId: serializer.fromJson<int>(json['userId']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  CachedUserSession copyWith({int? userId, String? payload}) =>
+      CachedUserSession(
+        userId: userId ?? this.userId,
+        payload: payload ?? this.payload,
+      );
+  CachedUserSession copyWithCompanion(CachedUserSessionsCompanion data) {
+    return CachedUserSession(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedUserSession(')
+          ..write('userId: $userId, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(userId, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedUserSession &&
+          other.userId == this.userId &&
+          other.payload == this.payload);
+}
+
+class CachedUserSessionsCompanion extends UpdateCompanion<CachedUserSession> {
+  final Value<int> userId;
+  final Value<String> payload;
+  const CachedUserSessionsCompanion({
+    this.userId = const Value.absent(),
+    this.payload = const Value.absent(),
+  });
+  CachedUserSessionsCompanion.insert({
+    this.userId = const Value.absent(),
+    required String payload,
+  }) : payload = Value(payload);
+  static Insertable<CachedUserSession> custom({
+    Expression<int>? userId,
+    Expression<String>? payload,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (payload != null) 'payload': payload,
+    });
+  }
+
+  CachedUserSessionsCompanion copyWith({
+    Value<int>? userId,
+    Value<String>? payload,
+  }) {
+    return CachedUserSessionsCompanion(
+      userId: userId ?? this.userId,
+      payload: payload ?? this.payload,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedUserSessionsCompanion(')
+          ..write('userId: $userId, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $CachedQuestionnairesTable extends CachedQuestionnaires
     with TableInfo<$CachedQuestionnairesTable, CachedQuestionnaire> {
   @override
@@ -1577,6 +2222,1125 @@ class CachedSubmissionOutboxCompanion
           ..write('status: $status, ')
           ..write('attemptCount: $attemptCount, ')
           ..write('lastError: $lastError, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedSubmittedInterviewsTable extends CachedSubmittedInterviews
+    with TableInfo<$CachedSubmittedInterviewsTable, CachedSubmittedInterview> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedSubmittedInterviewsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _instanceIdMeta = const VerificationMeta(
+    'instanceId',
+  );
+  @override
+  late final GeneratedColumn<String> instanceId = GeneratedColumn<String>(
+    'instance_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _serverSubmissionIdMeta =
+      const VerificationMeta('serverSubmissionId');
+  @override
+  late final GeneratedColumn<int> serverSubmissionId = GeneratedColumn<int>(
+    'server_submission_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _assignmentIdMeta = const VerificationMeta(
+    'assignmentId',
+  );
+  @override
+  late final GeneratedColumn<int> assignmentId = GeneratedColumn<int>(
+    'assignment_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _formIdMeta = const VerificationMeta('formId');
+  @override
+  late final GeneratedColumn<int> formId = GeneratedColumn<int>(
+    'form_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _versionIdMeta = const VerificationMeta(
+    'versionId',
+  );
+  @override
+  late final GeneratedColumn<int> versionId = GeneratedColumn<int>(
+    'version_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _answersMeta = const VerificationMeta(
+    'answers',
+  );
+  @override
+  late final GeneratedColumn<String> answers = GeneratedColumn<String>(
+    'answers',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _acknowledgedAtMeta = const VerificationMeta(
+    'acknowledgedAt',
+  );
+  @override
+  late final GeneratedColumn<String> acknowledgedAt = GeneratedColumn<String>(
+    'acknowledged_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    userId,
+    instanceId,
+    serverSubmissionId,
+    assignmentId,
+    formId,
+    versionId,
+    answers,
+    acknowledgedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_submitted_interviews';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedSubmittedInterview> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('instance_id')) {
+      context.handle(
+        _instanceIdMeta,
+        instanceId.isAcceptableOrUnknown(data['instance_id']!, _instanceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_instanceIdMeta);
+    }
+    if (data.containsKey('server_submission_id')) {
+      context.handle(
+        _serverSubmissionIdMeta,
+        serverSubmissionId.isAcceptableOrUnknown(
+          data['server_submission_id']!,
+          _serverSubmissionIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_serverSubmissionIdMeta);
+    }
+    if (data.containsKey('assignment_id')) {
+      context.handle(
+        _assignmentIdMeta,
+        assignmentId.isAcceptableOrUnknown(
+          data['assignment_id']!,
+          _assignmentIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_assignmentIdMeta);
+    }
+    if (data.containsKey('form_id')) {
+      context.handle(
+        _formIdMeta,
+        formId.isAcceptableOrUnknown(data['form_id']!, _formIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_formIdMeta);
+    }
+    if (data.containsKey('version_id')) {
+      context.handle(
+        _versionIdMeta,
+        versionId.isAcceptableOrUnknown(data['version_id']!, _versionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_versionIdMeta);
+    }
+    if (data.containsKey('answers')) {
+      context.handle(
+        _answersMeta,
+        answers.isAcceptableOrUnknown(data['answers']!, _answersMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_answersMeta);
+    }
+    if (data.containsKey('acknowledged_at')) {
+      context.handle(
+        _acknowledgedAtMeta,
+        acknowledgedAt.isAcceptableOrUnknown(
+          data['acknowledged_at']!,
+          _acknowledgedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_acknowledgedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, instanceId};
+  @override
+  CachedSubmittedInterview map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedSubmittedInterview(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      instanceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}instance_id'],
+      )!,
+      serverSubmissionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}server_submission_id'],
+      )!,
+      assignmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}assignment_id'],
+      )!,
+      formId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}form_id'],
+      )!,
+      versionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version_id'],
+      )!,
+      answers: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}answers'],
+      )!,
+      acknowledgedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}acknowledged_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedSubmittedInterviewsTable createAlias(String alias) {
+    return $CachedSubmittedInterviewsTable(attachedDatabase, alias);
+  }
+}
+
+class CachedSubmittedInterview extends DataClass
+    implements Insertable<CachedSubmittedInterview> {
+  final int userId;
+  final String instanceId;
+  final int serverSubmissionId;
+  final int assignmentId;
+  final int formId;
+  final int versionId;
+  final String answers;
+  final String acknowledgedAt;
+  const CachedSubmittedInterview({
+    required this.userId,
+    required this.instanceId,
+    required this.serverSubmissionId,
+    required this.assignmentId,
+    required this.formId,
+    required this.versionId,
+    required this.answers,
+    required this.acknowledgedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['instance_id'] = Variable<String>(instanceId);
+    map['server_submission_id'] = Variable<int>(serverSubmissionId);
+    map['assignment_id'] = Variable<int>(assignmentId);
+    map['form_id'] = Variable<int>(formId);
+    map['version_id'] = Variable<int>(versionId);
+    map['answers'] = Variable<String>(answers);
+    map['acknowledged_at'] = Variable<String>(acknowledgedAt);
+    return map;
+  }
+
+  CachedSubmittedInterviewsCompanion toCompanion(bool nullToAbsent) {
+    return CachedSubmittedInterviewsCompanion(
+      userId: Value(userId),
+      instanceId: Value(instanceId),
+      serverSubmissionId: Value(serverSubmissionId),
+      assignmentId: Value(assignmentId),
+      formId: Value(formId),
+      versionId: Value(versionId),
+      answers: Value(answers),
+      acknowledgedAt: Value(acknowledgedAt),
+    );
+  }
+
+  factory CachedSubmittedInterview.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedSubmittedInterview(
+      userId: serializer.fromJson<int>(json['userId']),
+      instanceId: serializer.fromJson<String>(json['instanceId']),
+      serverSubmissionId: serializer.fromJson<int>(json['serverSubmissionId']),
+      assignmentId: serializer.fromJson<int>(json['assignmentId']),
+      formId: serializer.fromJson<int>(json['formId']),
+      versionId: serializer.fromJson<int>(json['versionId']),
+      answers: serializer.fromJson<String>(json['answers']),
+      acknowledgedAt: serializer.fromJson<String>(json['acknowledgedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'instanceId': serializer.toJson<String>(instanceId),
+      'serverSubmissionId': serializer.toJson<int>(serverSubmissionId),
+      'assignmentId': serializer.toJson<int>(assignmentId),
+      'formId': serializer.toJson<int>(formId),
+      'versionId': serializer.toJson<int>(versionId),
+      'answers': serializer.toJson<String>(answers),
+      'acknowledgedAt': serializer.toJson<String>(acknowledgedAt),
+    };
+  }
+
+  CachedSubmittedInterview copyWith({
+    int? userId,
+    String? instanceId,
+    int? serverSubmissionId,
+    int? assignmentId,
+    int? formId,
+    int? versionId,
+    String? answers,
+    String? acknowledgedAt,
+  }) => CachedSubmittedInterview(
+    userId: userId ?? this.userId,
+    instanceId: instanceId ?? this.instanceId,
+    serverSubmissionId: serverSubmissionId ?? this.serverSubmissionId,
+    assignmentId: assignmentId ?? this.assignmentId,
+    formId: formId ?? this.formId,
+    versionId: versionId ?? this.versionId,
+    answers: answers ?? this.answers,
+    acknowledgedAt: acknowledgedAt ?? this.acknowledgedAt,
+  );
+  CachedSubmittedInterview copyWithCompanion(
+    CachedSubmittedInterviewsCompanion data,
+  ) {
+    return CachedSubmittedInterview(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      instanceId: data.instanceId.present
+          ? data.instanceId.value
+          : this.instanceId,
+      serverSubmissionId: data.serverSubmissionId.present
+          ? data.serverSubmissionId.value
+          : this.serverSubmissionId,
+      assignmentId: data.assignmentId.present
+          ? data.assignmentId.value
+          : this.assignmentId,
+      formId: data.formId.present ? data.formId.value : this.formId,
+      versionId: data.versionId.present ? data.versionId.value : this.versionId,
+      answers: data.answers.present ? data.answers.value : this.answers,
+      acknowledgedAt: data.acknowledgedAt.present
+          ? data.acknowledgedAt.value
+          : this.acknowledgedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedSubmittedInterview(')
+          ..write('userId: $userId, ')
+          ..write('instanceId: $instanceId, ')
+          ..write('serverSubmissionId: $serverSubmissionId, ')
+          ..write('assignmentId: $assignmentId, ')
+          ..write('formId: $formId, ')
+          ..write('versionId: $versionId, ')
+          ..write('answers: $answers, ')
+          ..write('acknowledgedAt: $acknowledgedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    userId,
+    instanceId,
+    serverSubmissionId,
+    assignmentId,
+    formId,
+    versionId,
+    answers,
+    acknowledgedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedSubmittedInterview &&
+          other.userId == this.userId &&
+          other.instanceId == this.instanceId &&
+          other.serverSubmissionId == this.serverSubmissionId &&
+          other.assignmentId == this.assignmentId &&
+          other.formId == this.formId &&
+          other.versionId == this.versionId &&
+          other.answers == this.answers &&
+          other.acknowledgedAt == this.acknowledgedAt);
+}
+
+class CachedSubmittedInterviewsCompanion
+    extends UpdateCompanion<CachedSubmittedInterview> {
+  final Value<int> userId;
+  final Value<String> instanceId;
+  final Value<int> serverSubmissionId;
+  final Value<int> assignmentId;
+  final Value<int> formId;
+  final Value<int> versionId;
+  final Value<String> answers;
+  final Value<String> acknowledgedAt;
+  final Value<int> rowid;
+  const CachedSubmittedInterviewsCompanion({
+    this.userId = const Value.absent(),
+    this.instanceId = const Value.absent(),
+    this.serverSubmissionId = const Value.absent(),
+    this.assignmentId = const Value.absent(),
+    this.formId = const Value.absent(),
+    this.versionId = const Value.absent(),
+    this.answers = const Value.absent(),
+    this.acknowledgedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedSubmittedInterviewsCompanion.insert({
+    required int userId,
+    required String instanceId,
+    required int serverSubmissionId,
+    required int assignmentId,
+    required int formId,
+    required int versionId,
+    required String answers,
+    required String acknowledgedAt,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       instanceId = Value(instanceId),
+       serverSubmissionId = Value(serverSubmissionId),
+       assignmentId = Value(assignmentId),
+       formId = Value(formId),
+       versionId = Value(versionId),
+       answers = Value(answers),
+       acknowledgedAt = Value(acknowledgedAt);
+  static Insertable<CachedSubmittedInterview> custom({
+    Expression<int>? userId,
+    Expression<String>? instanceId,
+    Expression<int>? serverSubmissionId,
+    Expression<int>? assignmentId,
+    Expression<int>? formId,
+    Expression<int>? versionId,
+    Expression<String>? answers,
+    Expression<String>? acknowledgedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (instanceId != null) 'instance_id': instanceId,
+      if (serverSubmissionId != null)
+        'server_submission_id': serverSubmissionId,
+      if (assignmentId != null) 'assignment_id': assignmentId,
+      if (formId != null) 'form_id': formId,
+      if (versionId != null) 'version_id': versionId,
+      if (answers != null) 'answers': answers,
+      if (acknowledgedAt != null) 'acknowledged_at': acknowledgedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedSubmittedInterviewsCompanion copyWith({
+    Value<int>? userId,
+    Value<String>? instanceId,
+    Value<int>? serverSubmissionId,
+    Value<int>? assignmentId,
+    Value<int>? formId,
+    Value<int>? versionId,
+    Value<String>? answers,
+    Value<String>? acknowledgedAt,
+    Value<int>? rowid,
+  }) {
+    return CachedSubmittedInterviewsCompanion(
+      userId: userId ?? this.userId,
+      instanceId: instanceId ?? this.instanceId,
+      serverSubmissionId: serverSubmissionId ?? this.serverSubmissionId,
+      assignmentId: assignmentId ?? this.assignmentId,
+      formId: formId ?? this.formId,
+      versionId: versionId ?? this.versionId,
+      answers: answers ?? this.answers,
+      acknowledgedAt: acknowledgedAt ?? this.acknowledgedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (instanceId.present) {
+      map['instance_id'] = Variable<String>(instanceId.value);
+    }
+    if (serverSubmissionId.present) {
+      map['server_submission_id'] = Variable<int>(serverSubmissionId.value);
+    }
+    if (assignmentId.present) {
+      map['assignment_id'] = Variable<int>(assignmentId.value);
+    }
+    if (formId.present) {
+      map['form_id'] = Variable<int>(formId.value);
+    }
+    if (versionId.present) {
+      map['version_id'] = Variable<int>(versionId.value);
+    }
+    if (answers.present) {
+      map['answers'] = Variable<String>(answers.value);
+    }
+    if (acknowledgedAt.present) {
+      map['acknowledged_at'] = Variable<String>(acknowledgedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedSubmittedInterviewsCompanion(')
+          ..write('userId: $userId, ')
+          ..write('instanceId: $instanceId, ')
+          ..write('serverSubmissionId: $serverSubmissionId, ')
+          ..write('assignmentId: $assignmentId, ')
+          ..write('formId: $formId, ')
+          ..write('versionId: $versionId, ')
+          ..write('answers: $answers, ')
+          ..write('acknowledgedAt: $acknowledgedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $CachedSubmittedInterviewMediaTable extends CachedSubmittedInterviewMedia
+    with
+        TableInfo<
+          $CachedSubmittedInterviewMediaTable,
+          CachedSubmittedInterviewMediaData
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedSubmittedInterviewMediaTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<int> userId = GeneratedColumn<int>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _instanceIdMeta = const VerificationMeta(
+    'instanceId',
+  );
+  @override
+  late final GeneratedColumn<String> instanceId = GeneratedColumn<String>(
+    'instance_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mediaKeyMeta = const VerificationMeta(
+    'mediaKey',
+  );
+  @override
+  late final GeneratedColumn<String> mediaKey = GeneratedColumn<String>(
+    'media_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _questionNameMeta = const VerificationMeta(
+    'questionName',
+  );
+  @override
+  late final GeneratedColumn<String> questionName = GeneratedColumn<String>(
+    'question_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileNameMeta = const VerificationMeta(
+    'fileName',
+  );
+  @override
+  late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
+    'file_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentTypeMeta = const VerificationMeta(
+    'contentType',
+  );
+  @override
+  late final GeneratedColumn<String> contentType = GeneratedColumn<String>(
+    'content_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
+  @override
+  late final GeneratedColumn<Uint8List> bytes = GeneratedColumn<Uint8List>(
+    'bytes',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sha256Meta = const VerificationMeta('sha256');
+  @override
+  late final GeneratedColumn<String> sha256 = GeneratedColumn<String>(
+    'sha256',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    userId,
+    instanceId,
+    mediaKey,
+    questionName,
+    fileName,
+    contentType,
+    bytes,
+    sha256,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_submitted_interview_media';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedSubmittedInterviewMediaData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('instance_id')) {
+      context.handle(
+        _instanceIdMeta,
+        instanceId.isAcceptableOrUnknown(data['instance_id']!, _instanceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_instanceIdMeta);
+    }
+    if (data.containsKey('media_key')) {
+      context.handle(
+        _mediaKeyMeta,
+        mediaKey.isAcceptableOrUnknown(data['media_key']!, _mediaKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mediaKeyMeta);
+    }
+    if (data.containsKey('question_name')) {
+      context.handle(
+        _questionNameMeta,
+        questionName.isAcceptableOrUnknown(
+          data['question_name']!,
+          _questionNameMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_questionNameMeta);
+    }
+    if (data.containsKey('file_name')) {
+      context.handle(
+        _fileNameMeta,
+        fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fileNameMeta);
+    }
+    if (data.containsKey('content_type')) {
+      context.handle(
+        _contentTypeMeta,
+        contentType.isAcceptableOrUnknown(
+          data['content_type']!,
+          _contentTypeMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentTypeMeta);
+    }
+    if (data.containsKey('bytes')) {
+      context.handle(
+        _bytesMeta,
+        bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bytesMeta);
+    }
+    if (data.containsKey('sha256')) {
+      context.handle(
+        _sha256Meta,
+        sha256.isAcceptableOrUnknown(data['sha256']!, _sha256Meta),
+      );
+    } else if (isInserting) {
+      context.missing(_sha256Meta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {userId, instanceId, mediaKey};
+  @override
+  CachedSubmittedInterviewMediaData map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedSubmittedInterviewMediaData(
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}user_id'],
+      )!,
+      instanceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}instance_id'],
+      )!,
+      mediaKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_key'],
+      )!,
+      questionName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}question_name'],
+      )!,
+      fileName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_name'],
+      )!,
+      contentType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_type'],
+      )!,
+      bytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}bytes'],
+      )!,
+      sha256: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sha256'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedSubmittedInterviewMediaTable createAlias(String alias) {
+    return $CachedSubmittedInterviewMediaTable(attachedDatabase, alias);
+  }
+}
+
+class CachedSubmittedInterviewMediaData extends DataClass
+    implements Insertable<CachedSubmittedInterviewMediaData> {
+  final int userId;
+  final String instanceId;
+  final String mediaKey;
+  final String questionName;
+  final String fileName;
+  final String contentType;
+  final Uint8List bytes;
+  final String sha256;
+  final String createdAt;
+  const CachedSubmittedInterviewMediaData({
+    required this.userId,
+    required this.instanceId,
+    required this.mediaKey,
+    required this.questionName,
+    required this.fileName,
+    required this.contentType,
+    required this.bytes,
+    required this.sha256,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['user_id'] = Variable<int>(userId);
+    map['instance_id'] = Variable<String>(instanceId);
+    map['media_key'] = Variable<String>(mediaKey);
+    map['question_name'] = Variable<String>(questionName);
+    map['file_name'] = Variable<String>(fileName);
+    map['content_type'] = Variable<String>(contentType);
+    map['bytes'] = Variable<Uint8List>(bytes);
+    map['sha256'] = Variable<String>(sha256);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  CachedSubmittedInterviewMediaCompanion toCompanion(bool nullToAbsent) {
+    return CachedSubmittedInterviewMediaCompanion(
+      userId: Value(userId),
+      instanceId: Value(instanceId),
+      mediaKey: Value(mediaKey),
+      questionName: Value(questionName),
+      fileName: Value(fileName),
+      contentType: Value(contentType),
+      bytes: Value(bytes),
+      sha256: Value(sha256),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CachedSubmittedInterviewMediaData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedSubmittedInterviewMediaData(
+      userId: serializer.fromJson<int>(json['userId']),
+      instanceId: serializer.fromJson<String>(json['instanceId']),
+      mediaKey: serializer.fromJson<String>(json['mediaKey']),
+      questionName: serializer.fromJson<String>(json['questionName']),
+      fileName: serializer.fromJson<String>(json['fileName']),
+      contentType: serializer.fromJson<String>(json['contentType']),
+      bytes: serializer.fromJson<Uint8List>(json['bytes']),
+      sha256: serializer.fromJson<String>(json['sha256']),
+      createdAt: serializer.fromJson<String>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'userId': serializer.toJson<int>(userId),
+      'instanceId': serializer.toJson<String>(instanceId),
+      'mediaKey': serializer.toJson<String>(mediaKey),
+      'questionName': serializer.toJson<String>(questionName),
+      'fileName': serializer.toJson<String>(fileName),
+      'contentType': serializer.toJson<String>(contentType),
+      'bytes': serializer.toJson<Uint8List>(bytes),
+      'sha256': serializer.toJson<String>(sha256),
+      'createdAt': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  CachedSubmittedInterviewMediaData copyWith({
+    int? userId,
+    String? instanceId,
+    String? mediaKey,
+    String? questionName,
+    String? fileName,
+    String? contentType,
+    Uint8List? bytes,
+    String? sha256,
+    String? createdAt,
+  }) => CachedSubmittedInterviewMediaData(
+    userId: userId ?? this.userId,
+    instanceId: instanceId ?? this.instanceId,
+    mediaKey: mediaKey ?? this.mediaKey,
+    questionName: questionName ?? this.questionName,
+    fileName: fileName ?? this.fileName,
+    contentType: contentType ?? this.contentType,
+    bytes: bytes ?? this.bytes,
+    sha256: sha256 ?? this.sha256,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CachedSubmittedInterviewMediaData copyWithCompanion(
+    CachedSubmittedInterviewMediaCompanion data,
+  ) {
+    return CachedSubmittedInterviewMediaData(
+      userId: data.userId.present ? data.userId.value : this.userId,
+      instanceId: data.instanceId.present
+          ? data.instanceId.value
+          : this.instanceId,
+      mediaKey: data.mediaKey.present ? data.mediaKey.value : this.mediaKey,
+      questionName: data.questionName.present
+          ? data.questionName.value
+          : this.questionName,
+      fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      contentType: data.contentType.present
+          ? data.contentType.value
+          : this.contentType,
+      bytes: data.bytes.present ? data.bytes.value : this.bytes,
+      sha256: data.sha256.present ? data.sha256.value : this.sha256,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedSubmittedInterviewMediaData(')
+          ..write('userId: $userId, ')
+          ..write('instanceId: $instanceId, ')
+          ..write('mediaKey: $mediaKey, ')
+          ..write('questionName: $questionName, ')
+          ..write('fileName: $fileName, ')
+          ..write('contentType: $contentType, ')
+          ..write('bytes: $bytes, ')
+          ..write('sha256: $sha256, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    userId,
+    instanceId,
+    mediaKey,
+    questionName,
+    fileName,
+    contentType,
+    $driftBlobEquality.hash(bytes),
+    sha256,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedSubmittedInterviewMediaData &&
+          other.userId == this.userId &&
+          other.instanceId == this.instanceId &&
+          other.mediaKey == this.mediaKey &&
+          other.questionName == this.questionName &&
+          other.fileName == this.fileName &&
+          other.contentType == this.contentType &&
+          $driftBlobEquality.equals(other.bytes, this.bytes) &&
+          other.sha256 == this.sha256 &&
+          other.createdAt == this.createdAt);
+}
+
+class CachedSubmittedInterviewMediaCompanion
+    extends UpdateCompanion<CachedSubmittedInterviewMediaData> {
+  final Value<int> userId;
+  final Value<String> instanceId;
+  final Value<String> mediaKey;
+  final Value<String> questionName;
+  final Value<String> fileName;
+  final Value<String> contentType;
+  final Value<Uint8List> bytes;
+  final Value<String> sha256;
+  final Value<String> createdAt;
+  final Value<int> rowid;
+  const CachedSubmittedInterviewMediaCompanion({
+    this.userId = const Value.absent(),
+    this.instanceId = const Value.absent(),
+    this.mediaKey = const Value.absent(),
+    this.questionName = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.contentType = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.sha256 = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedSubmittedInterviewMediaCompanion.insert({
+    required int userId,
+    required String instanceId,
+    required String mediaKey,
+    required String questionName,
+    required String fileName,
+    required String contentType,
+    required Uint8List bytes,
+    required String sha256,
+    required String createdAt,
+    this.rowid = const Value.absent(),
+  }) : userId = Value(userId),
+       instanceId = Value(instanceId),
+       mediaKey = Value(mediaKey),
+       questionName = Value(questionName),
+       fileName = Value(fileName),
+       contentType = Value(contentType),
+       bytes = Value(bytes),
+       sha256 = Value(sha256),
+       createdAt = Value(createdAt);
+  static Insertable<CachedSubmittedInterviewMediaData> custom({
+    Expression<int>? userId,
+    Expression<String>? instanceId,
+    Expression<String>? mediaKey,
+    Expression<String>? questionName,
+    Expression<String>? fileName,
+    Expression<String>? contentType,
+    Expression<Uint8List>? bytes,
+    Expression<String>? sha256,
+    Expression<String>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (userId != null) 'user_id': userId,
+      if (instanceId != null) 'instance_id': instanceId,
+      if (mediaKey != null) 'media_key': mediaKey,
+      if (questionName != null) 'question_name': questionName,
+      if (fileName != null) 'file_name': fileName,
+      if (contentType != null) 'content_type': contentType,
+      if (bytes != null) 'bytes': bytes,
+      if (sha256 != null) 'sha256': sha256,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedSubmittedInterviewMediaCompanion copyWith({
+    Value<int>? userId,
+    Value<String>? instanceId,
+    Value<String>? mediaKey,
+    Value<String>? questionName,
+    Value<String>? fileName,
+    Value<String>? contentType,
+    Value<Uint8List>? bytes,
+    Value<String>? sha256,
+    Value<String>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return CachedSubmittedInterviewMediaCompanion(
+      userId: userId ?? this.userId,
+      instanceId: instanceId ?? this.instanceId,
+      mediaKey: mediaKey ?? this.mediaKey,
+      questionName: questionName ?? this.questionName,
+      fileName: fileName ?? this.fileName,
+      contentType: contentType ?? this.contentType,
+      bytes: bytes ?? this.bytes,
+      sha256: sha256 ?? this.sha256,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (userId.present) {
+      map['user_id'] = Variable<int>(userId.value);
+    }
+    if (instanceId.present) {
+      map['instance_id'] = Variable<String>(instanceId.value);
+    }
+    if (mediaKey.present) {
+      map['media_key'] = Variable<String>(mediaKey.value);
+    }
+    if (questionName.present) {
+      map['question_name'] = Variable<String>(questionName.value);
+    }
+    if (fileName.present) {
+      map['file_name'] = Variable<String>(fileName.value);
+    }
+    if (contentType.present) {
+      map['content_type'] = Variable<String>(contentType.value);
+    }
+    if (bytes.present) {
+      map['bytes'] = Variable<Uint8List>(bytes.value);
+    }
+    if (sha256.present) {
+      map['sha256'] = Variable<String>(sha256.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedSubmittedInterviewMediaCompanion(')
+          ..write('userId: $userId, ')
+          ..write('instanceId: $instanceId, ')
+          ..write('mediaKey: $mediaKey, ')
+          ..write('questionName: $questionName, ')
+          ..write('fileName: $fileName, ')
+          ..write('contentType: $contentType, ')
+          ..write('bytes: $bytes, ')
+          ..write('sha256: $sha256, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -5317,12 +7081,22 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   $OfflineDatabaseManager get managers => $OfflineDatabaseManager(this);
   late final $CachedAssignmentListsTable cachedAssignmentLists =
       $CachedAssignmentListsTable(this);
+  late final $CachedProjectEnumeratorAssignmentsTable
+  cachedProjectEnumeratorAssignments = $CachedProjectEnumeratorAssignmentsTable(
+    this,
+  );
+  late final $CachedUserSessionsTable cachedUserSessions =
+      $CachedUserSessionsTable(this);
   late final $CachedQuestionnairesTable cachedQuestionnaires =
       $CachedQuestionnairesTable(this);
   late final $CachedInterviewDraftsTable cachedInterviewDrafts =
       $CachedInterviewDraftsTable(this);
   late final $CachedSubmissionOutboxTable cachedSubmissionOutbox =
       $CachedSubmissionOutboxTable(this);
+  late final $CachedSubmittedInterviewsTable cachedSubmittedInterviews =
+      $CachedSubmittedInterviewsTable(this);
+  late final $CachedSubmittedInterviewMediaTable cachedSubmittedInterviewMedia =
+      $CachedSubmittedInterviewMediaTable(this);
   late final $CachedOfflineMediaTable cachedOfflineMedia =
       $CachedOfflineMediaTable(this);
   late final $CachedAudioRecordingChunksTable cachedAudioRecordingChunks =
@@ -5341,9 +7115,13 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     cachedAssignmentLists,
+    cachedProjectEnumeratorAssignments,
+    cachedUserSessions,
     cachedQuestionnaires,
     cachedInterviewDrafts,
     cachedSubmissionOutbox,
+    cachedSubmittedInterviews,
+    cachedSubmittedInterviewMedia,
     cachedOfflineMedia,
     cachedAudioRecordingChunks,
     cachedLocationHistory,
@@ -5519,6 +7297,420 @@ typedef $$CachedAssignmentListsTableProcessedTableManager =
         >,
       ),
       CachedAssignmentList,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedProjectEnumeratorAssignmentsTableCreateCompanionBuilder =
+    CachedProjectEnumeratorAssignmentsCompanion Function({
+      required int userId,
+      required int assignmentId,
+      required int projectId,
+      required int formId,
+      required int enumeratorId,
+      required String payload,
+      Value<int> rowid,
+    });
+typedef $$CachedProjectEnumeratorAssignmentsTableUpdateCompanionBuilder =
+    CachedProjectEnumeratorAssignmentsCompanion Function({
+      Value<int> userId,
+      Value<int> assignmentId,
+      Value<int> projectId,
+      Value<int> formId,
+      Value<int> enumeratorId,
+      Value<String> payload,
+      Value<int> rowid,
+    });
+
+class $$CachedProjectEnumeratorAssignmentsTableFilterComposer
+    extends
+        Composer<_$OfflineDatabase, $CachedProjectEnumeratorAssignmentsTable> {
+  $$CachedProjectEnumeratorAssignmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get formId => $composableBuilder(
+    column: $table.formId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get enumeratorId => $composableBuilder(
+    column: $table.enumeratorId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedProjectEnumeratorAssignmentsTableOrderingComposer
+    extends
+        Composer<_$OfflineDatabase, $CachedProjectEnumeratorAssignmentsTable> {
+  $$CachedProjectEnumeratorAssignmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get projectId => $composableBuilder(
+    column: $table.projectId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get formId => $composableBuilder(
+    column: $table.formId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get enumeratorId => $composableBuilder(
+    column: $table.enumeratorId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedProjectEnumeratorAssignmentsTableAnnotationComposer
+    extends
+        Composer<_$OfflineDatabase, $CachedProjectEnumeratorAssignmentsTable> {
+  $$CachedProjectEnumeratorAssignmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get projectId =>
+      $composableBuilder(column: $table.projectId, builder: (column) => column);
+
+  GeneratedColumn<int> get formId =>
+      $composableBuilder(column: $table.formId, builder: (column) => column);
+
+  GeneratedColumn<int> get enumeratorId => $composableBuilder(
+    column: $table.enumeratorId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$CachedProjectEnumeratorAssignmentsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedProjectEnumeratorAssignmentsTable,
+          CachedProjectEnumeratorAssignment,
+          $$CachedProjectEnumeratorAssignmentsTableFilterComposer,
+          $$CachedProjectEnumeratorAssignmentsTableOrderingComposer,
+          $$CachedProjectEnumeratorAssignmentsTableAnnotationComposer,
+          $$CachedProjectEnumeratorAssignmentsTableCreateCompanionBuilder,
+          $$CachedProjectEnumeratorAssignmentsTableUpdateCompanionBuilder,
+          (
+            CachedProjectEnumeratorAssignment,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedProjectEnumeratorAssignmentsTable,
+              CachedProjectEnumeratorAssignment
+            >,
+          ),
+          CachedProjectEnumeratorAssignment,
+          PrefetchHooks Function()
+        > {
+  $$CachedProjectEnumeratorAssignmentsTableTableManager(
+    _$OfflineDatabase db,
+    $CachedProjectEnumeratorAssignmentsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedProjectEnumeratorAssignmentsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedProjectEnumeratorAssignmentsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedProjectEnumeratorAssignmentsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                Value<int> assignmentId = const Value.absent(),
+                Value<int> projectId = const Value.absent(),
+                Value<int> formId = const Value.absent(),
+                Value<int> enumeratorId = const Value.absent(),
+                Value<String> payload = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedProjectEnumeratorAssignmentsCompanion(
+                userId: userId,
+                assignmentId: assignmentId,
+                projectId: projectId,
+                formId: formId,
+                enumeratorId: enumeratorId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int userId,
+                required int assignmentId,
+                required int projectId,
+                required int formId,
+                required int enumeratorId,
+                required String payload,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedProjectEnumeratorAssignmentsCompanion.insert(
+                userId: userId,
+                assignmentId: assignmentId,
+                projectId: projectId,
+                formId: formId,
+                enumeratorId: enumeratorId,
+                payload: payload,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedProjectEnumeratorAssignmentsTable,
+                    CachedProjectEnumeratorAssignment
+                  >(table),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedProjectEnumeratorAssignmentsTable,
+                    CachedProjectEnumeratorAssignment
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedProjectEnumeratorAssignmentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedProjectEnumeratorAssignmentsTable,
+      CachedProjectEnumeratorAssignment,
+      $$CachedProjectEnumeratorAssignmentsTableFilterComposer,
+      $$CachedProjectEnumeratorAssignmentsTableOrderingComposer,
+      $$CachedProjectEnumeratorAssignmentsTableAnnotationComposer,
+      $$CachedProjectEnumeratorAssignmentsTableCreateCompanionBuilder,
+      $$CachedProjectEnumeratorAssignmentsTableUpdateCompanionBuilder,
+      (
+        CachedProjectEnumeratorAssignment,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedProjectEnumeratorAssignmentsTable,
+          CachedProjectEnumeratorAssignment
+        >,
+      ),
+      CachedProjectEnumeratorAssignment,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedUserSessionsTableCreateCompanionBuilder =
+    CachedUserSessionsCompanion Function({
+      Value<int> userId,
+      required String payload,
+    });
+typedef $$CachedUserSessionsTableUpdateCompanionBuilder =
+    CachedUserSessionsCompanion Function({
+      Value<int> userId,
+      Value<String> payload,
+    });
+
+class $$CachedUserSessionsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $CachedUserSessionsTable> {
+  $$CachedUserSessionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedUserSessionsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $CachedUserSessionsTable> {
+  $$CachedUserSessionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedUserSessionsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $CachedUserSessionsTable> {
+  $$CachedUserSessionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$CachedUserSessionsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedUserSessionsTable,
+          CachedUserSession,
+          $$CachedUserSessionsTableFilterComposer,
+          $$CachedUserSessionsTableOrderingComposer,
+          $$CachedUserSessionsTableAnnotationComposer,
+          $$CachedUserSessionsTableCreateCompanionBuilder,
+          $$CachedUserSessionsTableUpdateCompanionBuilder,
+          (
+            CachedUserSession,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedUserSessionsTable,
+              CachedUserSession
+            >,
+          ),
+          CachedUserSession,
+          PrefetchHooks Function()
+        > {
+  $$CachedUserSessionsTableTableManager(
+    _$OfflineDatabase db,
+    $CachedUserSessionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedUserSessionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CachedUserSessionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CachedUserSessionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback: ({
+            Value<int> userId = const Value.absent(),
+            Value<String> payload = const Value.absent(),
+          }) => CachedUserSessionsCompanion(userId: userId, payload: payload),
+          createCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                required String payload,
+              }) => CachedUserSessionsCompanion.insert(
+                userId: userId,
+                payload: payload,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CachedUserSessionsTable, CachedUserSession>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedUserSessionsTable,
+                    CachedUserSession
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedUserSessionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedUserSessionsTable,
+      CachedUserSession,
+      $$CachedUserSessionsTableFilterComposer,
+      $$CachedUserSessionsTableOrderingComposer,
+      $$CachedUserSessionsTableAnnotationComposer,
+      $$CachedUserSessionsTableCreateCompanionBuilder,
+      $$CachedUserSessionsTableUpdateCompanionBuilder,
+      (
+        CachedUserSession,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedUserSessionsTable,
+          CachedUserSession
+        >,
+      ),
+      CachedUserSession,
       PrefetchHooks Function()
     >;
 typedef $$CachedQuestionnairesTableCreateCompanionBuilder =
@@ -6313,6 +8505,615 @@ typedef $$CachedSubmissionOutboxTableProcessedTableManager =
         >,
       ),
       CachedSubmissionOutboxData,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedSubmittedInterviewsTableCreateCompanionBuilder =
+    CachedSubmittedInterviewsCompanion Function({
+      required int userId,
+      required String instanceId,
+      required int serverSubmissionId,
+      required int assignmentId,
+      required int formId,
+      required int versionId,
+      required String answers,
+      required String acknowledgedAt,
+      Value<int> rowid,
+    });
+typedef $$CachedSubmittedInterviewsTableUpdateCompanionBuilder =
+    CachedSubmittedInterviewsCompanion Function({
+      Value<int> userId,
+      Value<String> instanceId,
+      Value<int> serverSubmissionId,
+      Value<int> assignmentId,
+      Value<int> formId,
+      Value<int> versionId,
+      Value<String> answers,
+      Value<String> acknowledgedAt,
+      Value<int> rowid,
+    });
+
+class $$CachedSubmittedInterviewsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewsTable> {
+  $$CachedSubmittedInterviewsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get serverSubmissionId => $composableBuilder(
+    column: $table.serverSubmissionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get formId => $composableBuilder(
+    column: $table.formId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get versionId => $composableBuilder(
+    column: $table.versionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get answers => $composableBuilder(
+    column: $table.answers,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get acknowledgedAt => $composableBuilder(
+    column: $table.acknowledgedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedSubmittedInterviewsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewsTable> {
+  $$CachedSubmittedInterviewsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get serverSubmissionId => $composableBuilder(
+    column: $table.serverSubmissionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get formId => $composableBuilder(
+    column: $table.formId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get versionId => $composableBuilder(
+    column: $table.versionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get answers => $composableBuilder(
+    column: $table.answers,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get acknowledgedAt => $composableBuilder(
+    column: $table.acknowledgedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedSubmittedInterviewsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewsTable> {
+  $$CachedSubmittedInterviewsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get serverSubmissionId => $composableBuilder(
+    column: $table.serverSubmissionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get assignmentId => $composableBuilder(
+    column: $table.assignmentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get formId =>
+      $composableBuilder(column: $table.formId, builder: (column) => column);
+
+  GeneratedColumn<int> get versionId =>
+      $composableBuilder(column: $table.versionId, builder: (column) => column);
+
+  GeneratedColumn<String> get answers =>
+      $composableBuilder(column: $table.answers, builder: (column) => column);
+
+  GeneratedColumn<String> get acknowledgedAt => $composableBuilder(
+    column: $table.acknowledgedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$CachedSubmittedInterviewsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedSubmittedInterviewsTable,
+          CachedSubmittedInterview,
+          $$CachedSubmittedInterviewsTableFilterComposer,
+          $$CachedSubmittedInterviewsTableOrderingComposer,
+          $$CachedSubmittedInterviewsTableAnnotationComposer,
+          $$CachedSubmittedInterviewsTableCreateCompanionBuilder,
+          $$CachedSubmittedInterviewsTableUpdateCompanionBuilder,
+          (
+            CachedSubmittedInterview,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedSubmittedInterviewsTable,
+              CachedSubmittedInterview
+            >,
+          ),
+          CachedSubmittedInterview,
+          PrefetchHooks Function()
+        > {
+  $$CachedSubmittedInterviewsTableTableManager(
+    _$OfflineDatabase db,
+    $CachedSubmittedInterviewsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedSubmittedInterviewsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedSubmittedInterviewsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedSubmittedInterviewsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                Value<String> instanceId = const Value.absent(),
+                Value<int> serverSubmissionId = const Value.absent(),
+                Value<int> assignmentId = const Value.absent(),
+                Value<int> formId = const Value.absent(),
+                Value<int> versionId = const Value.absent(),
+                Value<String> answers = const Value.absent(),
+                Value<String> acknowledgedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedSubmittedInterviewsCompanion(
+                userId: userId,
+                instanceId: instanceId,
+                serverSubmissionId: serverSubmissionId,
+                assignmentId: assignmentId,
+                formId: formId,
+                versionId: versionId,
+                answers: answers,
+                acknowledgedAt: acknowledgedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int userId,
+                required String instanceId,
+                required int serverSubmissionId,
+                required int assignmentId,
+                required int formId,
+                required int versionId,
+                required String answers,
+                required String acknowledgedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedSubmittedInterviewsCompanion.insert(
+                userId: userId,
+                instanceId: instanceId,
+                serverSubmissionId: serverSubmissionId,
+                assignmentId: assignmentId,
+                formId: formId,
+                versionId: versionId,
+                answers: answers,
+                acknowledgedAt: acknowledgedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedSubmittedInterviewsTable,
+                    CachedSubmittedInterview
+                  >(table),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedSubmittedInterviewsTable,
+                    CachedSubmittedInterview
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedSubmittedInterviewsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedSubmittedInterviewsTable,
+      CachedSubmittedInterview,
+      $$CachedSubmittedInterviewsTableFilterComposer,
+      $$CachedSubmittedInterviewsTableOrderingComposer,
+      $$CachedSubmittedInterviewsTableAnnotationComposer,
+      $$CachedSubmittedInterviewsTableCreateCompanionBuilder,
+      $$CachedSubmittedInterviewsTableUpdateCompanionBuilder,
+      (
+        CachedSubmittedInterview,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedSubmittedInterviewsTable,
+          CachedSubmittedInterview
+        >,
+      ),
+      CachedSubmittedInterview,
+      PrefetchHooks Function()
+    >;
+typedef $$CachedSubmittedInterviewMediaTableCreateCompanionBuilder =
+    CachedSubmittedInterviewMediaCompanion Function({
+      required int userId,
+      required String instanceId,
+      required String mediaKey,
+      required String questionName,
+      required String fileName,
+      required String contentType,
+      required Uint8List bytes,
+      required String sha256,
+      required String createdAt,
+      Value<int> rowid,
+    });
+typedef $$CachedSubmittedInterviewMediaTableUpdateCompanionBuilder =
+    CachedSubmittedInterviewMediaCompanion Function({
+      Value<int> userId,
+      Value<String> instanceId,
+      Value<String> mediaKey,
+      Value<String> questionName,
+      Value<String> fileName,
+      Value<String> contentType,
+      Value<Uint8List> bytes,
+      Value<String> sha256,
+      Value<String> createdAt,
+      Value<int> rowid,
+    });
+
+class $$CachedSubmittedInterviewMediaTableFilterComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewMediaTable> {
+  $$CachedSubmittedInterviewMediaTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaKey => $composableBuilder(
+    column: $table.mediaKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get questionName => $composableBuilder(
+    column: $table.questionName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get bytes => $composableBuilder(
+    column: $table.bytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sha256 => $composableBuilder(
+    column: $table.sha256,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedSubmittedInterviewMediaTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewMediaTable> {
+  $$CachedSubmittedInterviewMediaTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaKey => $composableBuilder(
+    column: $table.mediaKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get questionName => $composableBuilder(
+    column: $table.questionName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileName => $composableBuilder(
+    column: $table.fileName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get bytes => $composableBuilder(
+    column: $table.bytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sha256 => $composableBuilder(
+    column: $table.sha256,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedSubmittedInterviewMediaTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $CachedSubmittedInterviewMediaTable> {
+  $$CachedSubmittedInterviewMediaTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get instanceId => $composableBuilder(
+    column: $table.instanceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mediaKey =>
+      $composableBuilder(column: $table.mediaKey, builder: (column) => column);
+
+  GeneratedColumn<String> get questionName => $composableBuilder(
+    column: $table.questionName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get fileName =>
+      $composableBuilder(column: $table.fileName, builder: (column) => column);
+
+  GeneratedColumn<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get bytes =>
+      $composableBuilder(column: $table.bytes, builder: (column) => column);
+
+  GeneratedColumn<String> get sha256 =>
+      $composableBuilder(column: $table.sha256, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$CachedSubmittedInterviewMediaTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $CachedSubmittedInterviewMediaTable,
+          CachedSubmittedInterviewMediaData,
+          $$CachedSubmittedInterviewMediaTableFilterComposer,
+          $$CachedSubmittedInterviewMediaTableOrderingComposer,
+          $$CachedSubmittedInterviewMediaTableAnnotationComposer,
+          $$CachedSubmittedInterviewMediaTableCreateCompanionBuilder,
+          $$CachedSubmittedInterviewMediaTableUpdateCompanionBuilder,
+          (
+            CachedSubmittedInterviewMediaData,
+            BaseReferences<
+              _$OfflineDatabase,
+              $CachedSubmittedInterviewMediaTable,
+              CachedSubmittedInterviewMediaData
+            >,
+          ),
+          CachedSubmittedInterviewMediaData,
+          PrefetchHooks Function()
+        > {
+  $$CachedSubmittedInterviewMediaTableTableManager(
+    _$OfflineDatabase db,
+    $CachedSubmittedInterviewMediaTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedSubmittedInterviewMediaTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$CachedSubmittedInterviewMediaTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CachedSubmittedInterviewMediaTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> userId = const Value.absent(),
+                Value<String> instanceId = const Value.absent(),
+                Value<String> mediaKey = const Value.absent(),
+                Value<String> questionName = const Value.absent(),
+                Value<String> fileName = const Value.absent(),
+                Value<String> contentType = const Value.absent(),
+                Value<Uint8List> bytes = const Value.absent(),
+                Value<String> sha256 = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedSubmittedInterviewMediaCompanion(
+                userId: userId,
+                instanceId: instanceId,
+                mediaKey: mediaKey,
+                questionName: questionName,
+                fileName: fileName,
+                contentType: contentType,
+                bytes: bytes,
+                sha256: sha256,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int userId,
+                required String instanceId,
+                required String mediaKey,
+                required String questionName,
+                required String fileName,
+                required String contentType,
+                required Uint8List bytes,
+                required String sha256,
+                required String createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CachedSubmittedInterviewMediaCompanion.insert(
+                userId: userId,
+                instanceId: instanceId,
+                mediaKey: mediaKey,
+                questionName: questionName,
+                fileName: fileName,
+                contentType: contentType,
+                bytes: bytes,
+                sha256: sha256,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $CachedSubmittedInterviewMediaTable,
+                    CachedSubmittedInterviewMediaData
+                  >(table),
+                  BaseReferences<
+                    _$OfflineDatabase,
+                    $CachedSubmittedInterviewMediaTable,
+                    CachedSubmittedInterviewMediaData
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedSubmittedInterviewMediaTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $CachedSubmittedInterviewMediaTable,
+      CachedSubmittedInterviewMediaData,
+      $$CachedSubmittedInterviewMediaTableFilterComposer,
+      $$CachedSubmittedInterviewMediaTableOrderingComposer,
+      $$CachedSubmittedInterviewMediaTableAnnotationComposer,
+      $$CachedSubmittedInterviewMediaTableCreateCompanionBuilder,
+      $$CachedSubmittedInterviewMediaTableUpdateCompanionBuilder,
+      (
+        CachedSubmittedInterviewMediaData,
+        BaseReferences<
+          _$OfflineDatabase,
+          $CachedSubmittedInterviewMediaTable,
+          CachedSubmittedInterviewMediaData
+        >,
+      ),
+      CachedSubmittedInterviewMediaData,
       PrefetchHooks Function()
     >;
 typedef $$CachedOfflineMediaTableCreateCompanionBuilder =
@@ -8293,6 +11094,14 @@ class $OfflineDatabaseManager {
   $OfflineDatabaseManager(this._db);
   $$CachedAssignmentListsTableTableManager get cachedAssignmentLists =>
       $$CachedAssignmentListsTableTableManager(_db, _db.cachedAssignmentLists);
+  $$CachedProjectEnumeratorAssignmentsTableTableManager
+  get cachedProjectEnumeratorAssignments =>
+      $$CachedProjectEnumeratorAssignmentsTableTableManager(
+        _db,
+        _db.cachedProjectEnumeratorAssignments,
+      );
+  $$CachedUserSessionsTableTableManager get cachedUserSessions =>
+      $$CachedUserSessionsTableTableManager(_db, _db.cachedUserSessions);
   $$CachedQuestionnairesTableTableManager get cachedQuestionnaires =>
       $$CachedQuestionnairesTableTableManager(_db, _db.cachedQuestionnaires);
   $$CachedInterviewDraftsTableTableManager get cachedInterviewDrafts =>
@@ -8301,6 +11110,17 @@ class $OfflineDatabaseManager {
       $$CachedSubmissionOutboxTableTableManager(
         _db,
         _db.cachedSubmissionOutbox,
+      );
+  $$CachedSubmittedInterviewsTableTableManager get cachedSubmittedInterviews =>
+      $$CachedSubmittedInterviewsTableTableManager(
+        _db,
+        _db.cachedSubmittedInterviews,
+      );
+  $$CachedSubmittedInterviewMediaTableTableManager
+  get cachedSubmittedInterviewMedia =>
+      $$CachedSubmittedInterviewMediaTableTableManager(
+        _db,
+        _db.cachedSubmittedInterviewMedia,
       );
   $$CachedOfflineMediaTableTableManager get cachedOfflineMedia =>
       $$CachedOfflineMediaTableTableManager(_db, _db.cachedOfflineMedia);

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 
 const departments = [
   'Research and Project Management',
@@ -110,7 +111,7 @@ export default function AuthenticationPage({
     <main className="auth-page">
       <aside className="auth-story" aria-label="CMRG fieldwork">
         <a className="site-brand" href="#top" onClick={event => { event.preventDefault(); onBack(); }}>
-          <span className="brand-mark" aria-hidden="true">C</span>
+          <CmrgBrandLogo compact />
           <span>
             <strong>CMRG <em>DATA COLLECT</em></strong>
             <small>REAL PEOPLE · REAL DATA</small>
@@ -135,7 +136,7 @@ export default function AuthenticationPage({
             <span aria-hidden="true">←</span> Back to CMRG Data Collect
           </button>
           <div className="auth-heading">
-            <span className="brand-mark" aria-hidden="true">C</span>
+            <CmrgBrandLogo compact />
             <h2 id="auth-title">{title}</h2>
           </div>
           <p className="auth-subtitle">

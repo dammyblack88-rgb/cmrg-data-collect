@@ -6,6 +6,7 @@ import 'package:cmrg_data_collect/data/interview_draft_store.dart';
 import 'package:cmrg_data_collect/data/offline_media_outbox.dart';
 import 'package:cmrg_data_collect/data/submission_outbox.dart';
 import 'package:cmrg_data_collect/data/submission_sync_service.dart';
+import 'package:cmrg_data_collect/data/submitted_interview_archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MemoryOutbox implements SubmissionOutboxStore {
@@ -149,6 +150,47 @@ class _MemoryOutbox implements SubmissionOutboxStore {
   Future<void> complete(QueuedSubmission submission) async {
     records.remove(submission.instanceId);
   }
+}
+
+class _MemorySubmittedArchive implements SubmittedInterviewArchiveStore {
+  final List<ArchivedSubmission> records = [];
+  final List<QueuedOfflineMedia> mediaRecords = [];
+
+  @override
+  Future<void> recordAccepted(
+    QueuedSubmission submission, {
+    required int serverSubmissionId,
+    required Map<String, Object?> answers,
+    required List<QueuedOfflineMedia> media,
+  }) async {
+    mediaRecords.addAll(media);
+    records.add(
+      ArchivedSubmission(
+        userId: submission.userId,
+        serverSubmissionId: serverSubmissionId,
+        assignmentId: submission.assignmentId,
+        formId: submission.formId,
+        versionId: submission.versionId,
+        instanceId: submission.instanceId,
+        answers: answers,
+        acknowledgedAt: DateTime.utc(2026),
+      ),
+    );
+  }
+
+  @override
+  Future<List<ArchivedSubmission>> forUser(int userId) async =>
+      records.where((record) => record.userId == userId).toList();
+
+  @override
+  Future<List<QueuedOfflineMedia>> mediaForSubmission({
+    required int userId,
+    required String instanceId,
+  }) async => mediaRecords
+      .where(
+        (media) => media.userId == userId && media.instanceId == instanceId,
+      )
+      .toList();
 }
 
 class _TokenStore implements TokenStore {
@@ -435,6 +477,7 @@ void main() {
     () async {
       final store = _MemoryOutbox()
         ..records[submission.instanceId] = submission;
+      final archive = _MemorySubmittedArchive();
       final api = _TestApi((
         formId,
         versionId,
@@ -453,11 +496,14 @@ void main() {
       final result = await SubmissionSyncService(
         store: store,
         api: api,
+        archiveStore: archive,
       ).synchronize(42);
 
       expect(result.acceptedReceipts, {submission.instanceId: 99});
       expect(result.pendingCount, 0);
       expect(store.records, isEmpty);
+      expect(archive.records.single.serverSubmissionId, 99);
+      expect(archive.records.single.answers, submission.answers);
       expect(api.receivedLatitude, submission.latitude);
       expect(api.receivedLongitude, submission.longitude);
       expect(api.receivedGpsAccuracy, submission.gpsAccuracy);
@@ -520,6 +566,7 @@ void main() {
       bytes: [1, 2, 3],
     );
     final events = <String>[];
+    final archive = _MemorySubmittedArchive();
     final api = _TestApi(
       (formId, versionId, instanceId, answers, duration) async {
         events.add('submission');
@@ -552,12 +599,15 @@ void main() {
       store: store,
       api: api,
       mediaOutbox: mediaOutbox,
+      archiveStore: archive,
     ).synchronize(42);
 
     expect(events, ['upload', 'submission']);
     expect(result.acceptedReceipts, {submission.instanceId: 101});
     expect(store.records, isEmpty);
     expect(mediaOutbox.records['offline-photo-1']?.serverMediaId, 123);
+    expect(archive.mediaRecords.single.mediaKey, 'offline-photo-1');
+    expect(archive.mediaRecords.single.bytes, [1, 2, 3]);
   });
 
   test(

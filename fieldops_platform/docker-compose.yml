@@ -24,6 +24,10 @@ services:
       DATABASE_NAME: fieldops
       DATABASE_USER: fieldops
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATA_DIR: /data
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+    volumes:
+      - cmrg_data:/data
     depends_on:
       db:
         condition: service_healthy
@@ -40,7 +44,9 @@ services:
       DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-5}
       DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-5}
       DATABASE_POOL_TIMEOUT_SECONDS: ${DATABASE_POOL_TIMEOUT_SECONDS:-30}
-      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      DATA_DIR: /data
+      SECRET_KEY: ${SECRET_KEY:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       OWNER_EMAIL: ${OWNER_EMAIL:-}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
@@ -57,12 +63,20 @@ services:
       SMTP_SENDER: ${SMTP_SENDER:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      PRIVATE_ACCESS_REQUIRED: ${PRIVATE_ACCESS_REQUIRED:-false}
+      PRIVATE_ACCESS_HEADER: ${PRIVATE_ACCESS_HEADER:-CF-Access-Jwt-Assertion}
+      PRIVATE_ACCESS_HEADER_SECRET: ${PRIVATE_ACCESS_HEADER_SECRET:-}
+      PRIVATE_ACCESS_IP_ALLOWLIST: ${PRIVATE_ACCESS_IP_ALLOWLIST:-}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUDIENCE: ${CF_ACCESS_AUDIENCE:-}
+      ADMIN_SUBDOMAIN: ${ADMIN_SUBDOMAIN:-}
       COUNTRY_CODE_HEADER: ${COUNTRY_CODE_HEADER:-CF-IPCountry}
       COUNTRY_ACCESS_EMERGENCY_BYPASS: ${COUNTRY_ACCESS_EMERGENCY_BYPASS:-false}
       BOOTSTRAP_ADMIN_TOKEN: ${BOOTSTRAP_ADMIN_TOKEN:-}
       ALLOW_PUBLIC_WORKSPACE_REGISTRATION: ${ALLOW_PUBLIC_WORKSPACE_REGISTRATION:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
-      UPLOAD_DIR: /app/uploads
+      UPLOAD_DIR: /data/media
+      BACKUP_DIR: /data/backups
       ODK_CENTRAL_URL: ${ODK_CENTRAL_URL:-}
       ODK_CENTRAL_EMAIL: ${ODK_CENTRAL_EMAIL:-}
       ODK_CENTRAL_PASSWORD: ${ODK_CENTRAL_PASSWORD:-}
@@ -70,16 +84,14 @@ services:
       TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
       TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
-      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set BACKUP_ENCRYPTION_KEY}
-      BACKUP_DIR: /app/backups
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
       BACKUP_TEMP_DIR: /app/backup-tmp
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-12}
       API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-300}
     tmpfs:
       - /app/backup-tmp:rw,noexec,nosuid,size=${BACKUP_TEMPFS_SIZE:-2g},mode=0700
     volumes:
-      - api_uploads:/app/uploads
-      - api_backups:/app/backups
+      - cmrg_data:/data
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -100,12 +112,13 @@ services:
       DATABASE_NAME: fieldops
       DATABASE_USER: fieldops
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATA_DIR: /data
       DATABASE_POOL_SIZE: 1
       DATABASE_MAX_OVERFLOW: 0
-      UPLOAD_DIR: /app/uploads
-      BACKUP_DIR: /app/backups
+      UPLOAD_DIR: /data/media
+      BACKUP_DIR: /data/backups
       BACKUP_TEMP_DIR: /app/backup-tmp
-      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set BACKUP_ENCRYPTION_KEY}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
       BACKUP_RETRY_SECONDS: ${BACKUP_RETRY_SECONDS:-300}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
@@ -113,8 +126,7 @@ services:
     tmpfs:
       - /app/backup-tmp:rw,noexec,nosuid,size=${BACKUP_TEMPFS_SIZE:-2g},mode=0700
     volumes:
-      - api_uploads:/app/uploads:ro
-      - api_backups:/app/backups
+      - cmrg_data:/data
     depends_on:
       api:
         condition: service_healthy
@@ -131,12 +143,28 @@ services:
       args:
         VITE_API_URL: ${PUBLIC_API_URL:-}
     restart: unless-stopped
-    ports: ["${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-80}:80"]
     depends_on:
       api:
         condition: service_healthy
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
 volumes:
-  api_uploads:
-  api_backups:
+  cmrg_data:
   postgres_data:
+  caddy_data:
+  caddy_config:

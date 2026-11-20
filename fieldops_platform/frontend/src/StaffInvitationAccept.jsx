@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 
 export default function StaffInvitationAccept({ token, api, onAccepted, onCancel, setError }) {
   const [password, setPassword] = useState('');
@@ -31,7 +32,7 @@ export default function StaffInvitationAccept({ token, api, onAccepted, onCancel
       <section className="auth-form-panel">
         <div className="auth-card">
           <div className="auth-heading">
-            <span className="brand-mark" aria-hidden="true">C</span>
+            <CmrgBrandLogo compact />
             <h2>Accept staff invitation</h2>
           </div>
           <p className="auth-subtitle">

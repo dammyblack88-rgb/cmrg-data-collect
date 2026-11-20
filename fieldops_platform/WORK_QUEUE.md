@@ -209,3 +209,61 @@
 - [ ] Blocked: do not bulk-download or bundle Nigeria-wide tiles from public services. `MAP_PROVIDER_POLICY.md` requires an approved licensed provider/package and notes OpenFreeMap's 3,000-tile/50 MB per-download limits; no Android device is attached to create and airplane-mode test device-local regions.
 - [x] Frontend tests passed (65); production build succeeded (existing >500 kB chunk advisory). Flutter tests passed with `flutter test --no-pub`; debug APK built and copied to `C:\Users\acer\Desktop\CMRG_Self_Test.apk` (SHA-256 matches build output). No physical Android-device test was possible.
 - [x] Started the local FastAPI server and verified HTTP 200 at `http://192.168.1.216:8000/api/health`; the frontend at `http://127.0.0.1:5173` and its `/api/health` proxy also return HTTP 200. Cement project still has 18 submissions after startup.
+
+## Production Flutter field workflow
+
+- [x] Preserve the user's request to remove SMTP/email OTP/CAPTCHA/bootstrap blockers, add offline enrollment, five field folders, offline capture/sync/export, runtime permissions, and production Android packaging.
+- [x] Prevent assignment requests and submission sync from running at startup; initialize the enumerator view from its local encrypted assignment snapshot and require an explicit assignment refresh.
+- [x] Keep sync failures visible and queued; retry only after an observed offline-to-online transition, app resume after backgrounding, or explicit user action.
+- [x] Add the five enumerator folders: Fill Blank Form, Edit Saved Form, Send Finalized Form, View Sent Form, and Get Blank Form / Updates.
+- [x] Add an encrypted, account-scoped Drift archive for server-accepted submissions, stored before the pending queue item is removed.
+- [x] Add consent-gated CSV and ZIP export (ZIP contains the CSV) for queued, needs-attention, and server-accepted forms; preserve formula-injection escaping and warn about sensitive data.
+- [x] Declare Android camera permission; retain existing location/microphone prompts and audio pause/resume with the existing 25 MB per-recording limit and encrypted recording chunks. Photo selection already enforces a 50 MB limit.
+- [x] Fix remaining Flutter analyzer lints. `flutter analyze` reports no issues; all 108 Flutter tests pass.
+- [x] Build Android debug APK and Flutter Web release; update `C:\Users\acer\Desktop\CMRG_Self_Test.apk` (247,285,183 bytes, SHA-256 `B39E136F790F78381ACEA097E44B9217AF7F8067A371C8F03F37A0A6622F34F0`).
+- [ ] Blocked: do not remove verified account approval or treat a shareable project code as authentication. Offline first-time enrollment needs an approved, scoped server enrollment/reconciliation design; this backend does not provide it.
+- [ ] Blocked: Android camera/location/microphone prompts, airplane-mode restart/reconnect, exported-file transfer, and recorder behavior require physical-device acceptance. iOS requires macOS/Xcode and device testing; production certification is not established.
+- [ ] Existing capability gap: blank forms are obtained through the explicit server assignment refresh and form open; no separate server-side blank-form/update catalog is implemented.
+- [ ] Existing media format gap: recorder captures AAC-LC stream chunks and stores `.aac`/`audio/aac`; this is not a packaged `.m4a` container and must not be relabeled as one.
+- [x] No changes were made to backend/frontend tests in this Flutter-only task. The latest full Flutter test suite and analyzer passed; Android/Web builds succeeded.
+
+## Release ZIP media and APK packaging
+
+- [x] Update offline ZIP export to include the CSV and referenced queued/needs-attention/sent media under `media/<instance>/`; preserve accepted attachments in the encrypted account-scoped archive before deleting temporary outbox rows.
+- [x] Test attachment-reference filtering/deduplication, explicit missing-reference errors, ZIP contents and bytes, path sanitization, corrupted-media rejection, sync archiving, and retention after outbox cleanup.
+- [x] Flutter tests pass (112 total), `flutter analyze` is clean, the Flutter Web release build succeeds, and `git diff --check` passes.
+- [x] Generated a local Android signing key, built split-per-ABI release APKs, and copied the arm64 APK to `C:\Users\acer\Desktop\CMRG_Data_Collect_Release.apk`. This local self-signed key has not been independently approved for production distribution; confirm key ownership and secure backup before deployment.
+
+## Local Android release signing
+
+- [x] Generate a local RSA-2048, 10,000-day CMRG Android signing keystore and ignored signing properties; confirm `.gitignore` protects both.
+- [x] Build split-per-ABI release APKs, copy arm64 to `C:\Users\acer\Desktop\CMRG_Data_Collect_Release.apk`, and record final size/SHA-256 without exposing signing secrets.
+- [x] Verify Desktop APK: 34,731,952 bytes (33.12 MiB), SHA-256 `269DFB8152D702BF54BDC701AC2C51452FB4026BF758BD37FCDD2E0A6413243B`.
+
+## Railway single-service deployment preparation
+
+- [x] Add a root Dockerfile and Railway configuration for a same-origin React/FastAPI service, API health check, direct `/install` page, and range-capable APK download.
+- [x] Add persistent generated JWT/session/backup secrets, Railway PostgreSQL startup migrations, and the scalability/index migration.
+- [x] Remove SMTP/bootstrap-token requirements from first-owner signup and enumerator join/approval; scope forms and submissions to active assignments.
+- [x] Add bounded project/submission pagination, project attribution, media storage under `/data`, and HTTP byte-range audio playback.
+- [x] Add secure on-device Flutter API URL configuration while retaining the `API_BASE_URL` build-time option.
+- [x] Update Railway deployment and development-status documentation; preserve PostgreSQL, volume, load-test, backup/restore, and device-validation prerequisites.
+- [x] Verify backend suite (177 tests), frontend suite (65 tests)/production build, Flutter suite (114 tests)/analyzer, and `git diff --check`.
+- [ ] Blocked: Docker image build could not run because Docker Desktop's Linux engine is not available in this environment.
+- [ ] Pending operator deployment: link Railway PostgreSQL, mount a persistent `/data` volume, generate the public domain, and protect the service until the intended first owner registers.
+- [ ] Release gates remain: real PostgreSQL migration/startup, authenticated 10,000-project/concurrent load testing, shared multi-replica rate limiting/WebSocket coordination, backup/restore drill, Android/iOS device and offline acceptance, and independent production/security review.
+
+## CMRG Ltd branding, field guides, and release preflight — 20 November 2026
+
+- [x] Apply the CMRG Ltd (`RC37852`) logo, coral/black/white themes, light/dark controls, and lightweight data-matrix animation across Flutter and React.
+- [x] Add mobile and responsive web field guides; document iOS as a PWA install and confirm no separate native desktop build or video player is included.
+- [x] Replace the Situation Room decorative coverage globe with server-derived project, GPS-location, and GPS-tagged submission counts.
+- [x] Re-run React tests (65 passed) and production build. Vite still reports the existing 1,111 kB main-chunk advisory.
+- [x] Verify browser theme persistence after reload and review `/install`; the local Vite preview has no backend, so release discovery returns HTTP 500 and authenticated dashboard flows remain unverified.
+- [x] Confirm Flutter analysis is clean and its full suite passes (116 tests); the backend full suite passed 177 tests in the preceding verification.
+- [x] Build and copy a signed universal APK to `C:\Users\acer\Desktop\CMRG_Data_Collect.apk` (98,952,038 bytes; SHA-256 `6F961F49116F5D9EC6E322BA270AB7FF2B9727C9DA78574571FAE4725B7DDC38`; includes `armeabi-v7a`, `arm64-v8a`, and `x86_64`; v1/v2/v3 signatures verified).
+- [x] Confirm APK manifest minSdk 24 / targetSdk 34; signing certificate is local/self-signed and is not yet approved as the production distribution key.
+- [x] Verify the existing local Wi-Fi installer page and APK endpoint return HTTP 200 and serve the same release hash.
+- [ ] Complete authenticated end-to-end acceptance across registration/approval, assignment, offline GPS/audio capture and recovery, online sync, media export, and Situation Room analysis.
+- [ ] Validate signed APK installation and offline/restart/GPS/audio behavior on physical Android devices; build and validate iOS with macOS/Xcode.
+- [ ] Deploy and test against Railway PostgreSQL, run representative 10,000-project and concurrent-fieldwork load tests, and complete operational backup/restore and independent privacy/security reviews.

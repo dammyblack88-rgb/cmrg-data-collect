@@ -57,7 +57,72 @@ class User(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     tracking_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    totp_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_pending_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_recovery_hashes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LoginAttemptLockout(Base):
+    __tablename__ = "login_attempt_lockouts"
+    __table_args__ = (
+        UniqueConstraint("scope", "key_hash", name="uq_login_lockout_scope_hash"),
+        Index("ix_login_lockouts_locked_until", "locked_until"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(12))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AdminMfaChallenge(Base):
+    __tablename__ = "admin_mfa_challenges"
+    __table_args__ = (
+        UniqueConstraint("challenge_hash", name="uq_admin_mfa_challenge_hash"),
+        Index("ix_admin_mfa_challenges_expiry", "expires_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    challenge_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AdminWebSession(Base):
+    __tablename__ = "admin_web_sessions"
+    __table_args__ = (
+        UniqueConstraint("session_hash", name="uq_admin_web_session_hash"),
+        Index("ix_admin_web_sessions_user_expiry", "user_id", "expires_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    session_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AdminAuditLog(Base):
+    __tablename__ = "admin_audit_logs"
+    __table_args__ = (
+        Index("ix_admin_audit_org_created", "organization_id", "created_at"),
+        Index("ix_admin_audit_actor_created", "actor_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(100), index=True)
+    resource_type: Mapped[str] = mapped_column(String(80), default="")
+    resource_id: Mapped[str] = mapped_column(String(100), default="")
+    source_ip_hash: Mapped[str] = mapped_column(String(64), default="")
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
 
 class Form(Base):
     __tablename__ = "forms"
@@ -126,6 +191,7 @@ class Project(Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "project_code", name="uq_org_project_code"),
         Index("ix_projects_org_status_created", "organization_id", "status", "created_at"),
+        Index("ix_projects_org_created_at", "organization_id", "created_at"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
@@ -155,10 +221,16 @@ class ProjectMembership(Base):
 
 class Submission(Base):
     __tablename__ = "submissions"
-    __table_args__ = (UniqueConstraint("organization_id", "instance_id", name="uq_org_instance"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "instance_id", name="uq_org_instance"),
+        Index("ix_submissions_org_created_at", "organization_id", "submitted_at"),
+        Index("ix_submissions_project_status", "project_id", "review_status"),
+        Index("ix_submissions_enumerator_project", "enumerator_id", "project_id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     form_id: Mapped[int] = mapped_column(ForeignKey("forms.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     form_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id"), nullable=True, index=True)
     assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
     enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -258,6 +330,18 @@ class MediaAsset(Base):
     content_type: Mapped[str] = mapped_column(String(120))
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
+    audio_review_status: Mapped[str] = mapped_column(
+        String(20), default="pending", server_default="pending",
+    )
+    audio_review_note: Mapped[str] = mapped_column(
+        String(1000), default="", server_default="",
+    )
+    audio_reviewed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True,
+    )
+    audio_reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 class MediaTranscript(Base):
@@ -408,7 +492,10 @@ class PasswordResetToken(Base):
 
 class Assignment(Base):
     __tablename__ = "assignments"
-    __table_args__ = (UniqueConstraint("organization_id", "project_id", "form_id", "enumerator_id", name="uq_assignment_scope"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "project_id", "form_id", "enumerator_id", name="uq_assignment_scope"),
+        Index("ix_assignments_enumerator_project", "enumerator_id", "project_id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)

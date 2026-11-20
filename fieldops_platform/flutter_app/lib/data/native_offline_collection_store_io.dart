@@ -9,7 +9,10 @@ import 'drift_identity_capture_outbox_store.dart';
 import 'drift_location_history_store.dart';
 import 'drift_offline_media_outbox_store.dart';
 import 'drift_offline_collection_store.dart';
+import 'drift_field_messenger_store.dart';
+import 'drift_offline_session_store.dart';
 import 'drift_submission_outbox_store.dart';
+import 'drift_submitted_interview_archive_store.dart';
 import 'field_messenger_store.dart';
 import 'interview_draft_store.dart';
 import 'identity_capture_outbox.dart';
@@ -18,30 +21,36 @@ import 'offline_collection_store.dart';
 import 'offline_database.dart';
 import 'offline_database_key_store.dart';
 import 'offline_media_outbox.dart';
+import 'offline_session_store.dart';
 import 'submission_outbox.dart';
+import 'submitted_interview_archive.dart';
 
 class NativeOfflineStores {
   const NativeOfflineStores({
     required this.collectionStore,
     required this.draftStore,
     required this.submissionOutbox,
+    required this.submittedInterviewArchive,
     required this.mediaOutbox,
     required this.identityCaptureOutbox,
     this.fieldMessengerStore,
     required this.ensureOfflineKey,
     required this.readOfflineKey,
     this.locationHistoryStore,
+    required this.offlineSessionStore,
   });
 
   final OfflineCollectionStore collectionStore;
   final InterviewDraftStore draftStore;
   final SubmissionOutboxStore submissionOutbox;
+  final SubmittedInterviewArchiveStore submittedInterviewArchive;
   final OfflineMediaOutboxStore mediaOutbox;
   final IdentityCaptureOutboxStore identityCaptureOutbox;
   final FieldMessengerStore? fieldMessengerStore;
   final Future<String> Function(int userId) ensureOfflineKey;
   final Future<String?> Function(int userId) readOfflineKey;
   final LocationHistoryStore? locationHistoryStore;
+  final OfflineSessionStore offlineSessionStore;
 }
 
 NativeOfflineStores? createOfflineStores() {
@@ -83,12 +92,19 @@ NativeOfflineStores? createOfflineStores() {
   );
   final currentDraftStore = DriftInterviewDraftStore(databaseProvider.call);
   final submissionOutbox = DriftSubmissionOutboxStore(databaseProvider.call);
+  final submittedInterviewArchive = DriftSubmittedInterviewArchiveStore(
+    databaseProvider.call,
+  );
   final mediaOutbox = DriftOfflineMediaOutboxStore(databaseProvider.call);
   final identityCaptureOutbox = DriftIdentityCaptureOutboxStore(
     databaseProvider.call,
   );
   final fieldMessengerStore = DriftFieldMessengerStore(databaseProvider.call);
   final locationHistoryStore = DriftLocationHistoryStore(databaseProvider.call);
+  final offlineSessionStore = DriftOfflineSessionStore(
+    databaseProvider.call,
+    pointerStorage: SecureOfflineSessionPointerStorage(storage: secureStorage),
+  );
   final legacy = SecureOfflineCollectionStore(
     storage: FlutterSecureCollectionStorage(storage: secureStorage),
   );
@@ -103,11 +119,13 @@ NativeOfflineStores? createOfflineStores() {
       legacy: legacyDraftStore,
     ),
     submissionOutbox: submissionOutbox,
+    submittedInterviewArchive: submittedInterviewArchive,
     mediaOutbox: mediaOutbox,
     identityCaptureOutbox: identityCaptureOutbox,
     fieldMessengerStore: fieldMessengerStore,
     ensureOfflineKey: ensureOfflineKey,
     readOfflineKey: readOfflineKey,
     locationHistoryStore: locationHistoryStore,
+    offlineSessionStore: offlineSessionStore,
   );
 }

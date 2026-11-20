@@ -13,6 +13,26 @@ class CachedAssignmentLists extends Table {
   Set<Column<Object>> get primaryKey => {userId};
 }
 
+class CachedProjectEnumeratorAssignments extends Table {
+  IntColumn get userId => integer()();
+  IntColumn get assignmentId => integer()();
+  IntColumn get projectId => integer()();
+  IntColumn get formId => integer()();
+  IntColumn get enumeratorId => integer()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId, assignmentId};
+}
+
+class CachedUserSessions extends Table {
+  IntColumn get userId => integer()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId};
+}
+
 class CachedQuestionnaires extends Table {
   IntColumn get userId => integer()();
   IntColumn get assignmentId => integer()();
@@ -59,6 +79,35 @@ class CachedSubmissionOutbox extends Table {
 
   @override
   Set<Column<Object>> get primaryKey => {userId, instanceId};
+}
+
+class CachedSubmittedInterviews extends Table {
+  IntColumn get userId => integer()();
+  TextColumn get instanceId => text()();
+  IntColumn get serverSubmissionId => integer()();
+  IntColumn get assignmentId => integer()();
+  IntColumn get formId => integer()();
+  IntColumn get versionId => integer()();
+  TextColumn get answers => text()();
+  TextColumn get acknowledgedAt => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId, instanceId};
+}
+
+class CachedSubmittedInterviewMedia extends Table {
+  IntColumn get userId => integer()();
+  TextColumn get instanceId => text()();
+  TextColumn get mediaKey => text()();
+  TextColumn get questionName => text()();
+  TextColumn get fileName => text()();
+  TextColumn get contentType => text()();
+  BlobColumn get bytes => blob()();
+  TextColumn get sha256 => text()();
+  TextColumn get createdAt => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {userId, instanceId, mediaKey};
 }
 
 class CachedOfflineMedia extends Table {
@@ -164,9 +213,13 @@ class CachedMessengerMessages extends Table {
 @DriftDatabase(
   tables: [
     CachedAssignmentLists,
+    CachedProjectEnumeratorAssignments,
+    CachedUserSessions,
     CachedQuestionnaires,
     CachedInterviewDrafts,
     CachedSubmissionOutbox,
+    CachedSubmittedInterviews,
+    CachedSubmittedInterviewMedia,
     CachedOfflineMedia,
     CachedAudioRecordingChunks,
     CachedLocationHistory,
@@ -182,7 +235,7 @@ class OfflineDatabase extends _$OfflineDatabase {
   }
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -198,6 +251,12 @@ class OfflineDatabase extends _$OfflineDatabase {
         await migrator.createTable(cachedMessengerThreads);
         await migrator.createTable(cachedMessengerMessages);
       }
+      if (from < 9) {
+        await migrator.createTable(cachedProjectEnumeratorAssignments);
+      }
+      if (from < 10) await migrator.createTable(cachedUserSessions);
+      if (from < 11) await migrator.createTable(cachedSubmittedInterviews);
+      if (from < 12) await migrator.createTable(cachedSubmittedInterviewMedia);
     },
   );
 

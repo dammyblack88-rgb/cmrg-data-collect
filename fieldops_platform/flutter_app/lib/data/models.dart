@@ -19,6 +19,16 @@ class UserProfile {
   final bool trackingEnabled;
   final int organizationId;
 
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'email': email,
+    'role': role,
+    'department': department,
+    'tracking_enabled': trackingEnabled,
+    'organization': {'id': organizationId, 'name': organizationName},
+  };
+
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     final organization = json['organization'];
     return UserProfile(

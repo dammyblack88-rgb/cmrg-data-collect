@@ -14,6 +14,11 @@ venv/
 !.env.example
 !.env.*.example
 .staging-secrets/
+*.jks
+**/android/key.properties
+*.secrets.json
+*.secrets.json.lock
+**/.secrets-*.tmp
 
 # Node
 node_modules/
@@ -30,6 +35,8 @@ coverage/
 # Generated application data
 backups/
 uploads/
+/data/
+/fieldops_platform/backend/data/
 
 # Editors and operating systems
 .vscode/

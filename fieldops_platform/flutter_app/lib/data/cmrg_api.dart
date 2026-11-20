@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'interview_draft_store.dart';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
@@ -62,6 +62,26 @@ class SecureTokenStore implements TokenStore {
   Future<void> clear() => _storage.delete(key: _tokenKey);
 }
 
+class SecureApiBaseUrlStore {
+  SecureApiBaseUrlStore({FlutterSecureStorage? storage})
+    : _storage = storage ?? const FlutterSecureStorage();
+
+  static const _apiBaseUrlKey = 'cmrg_api_base_url';
+  final FlutterSecureStorage _storage;
+
+  Future<String?> read() => _storage.read(key: _apiBaseUrlKey);
+
+  Future<void> write(String value) =>
+      _storage.write(key: _apiBaseUrlKey, value: value);
+}
+
+class RegistrationResult {
+  const RegistrationResult({this.user, required this.message});
+
+  final UserProfile? user;
+  final String message;
+}
+
 class ApiException implements Exception {
   const ApiException(
     this.message, {
@@ -85,15 +105,87 @@ class CmrgApi {
     required this.baseUri,
     required this.tokenStore,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+    SecureApiBaseUrlStore? apiBaseUrlStore,
+  }) : _apiBaseUrlStore = apiBaseUrlStore ?? SecureApiBaseUrlStore(),
+       _client = client ?? http.Client();
 
-  final Uri? baseUri;
+  Uri? baseUri;
+  final SecureApiBaseUrlStore _apiBaseUrlStore;
   final TokenStore tokenStore;
   final http.Client _client;
 
   String? get configurationMessage {
     if (baseUri != null) return null;
-    return 'The CMRG server address is not configured. Set API_BASE_URL when building the app; web builds can use a same-origin /api proxy.';
+    return 'The CMRG server address is not configured. Enter your Railway HTTPS URL below or build with API_BASE_URL.';
+  }
+
+  static Uri parseBaseUri(String value, {bool requireHttps = kReleaseMode}) {
+    final parsed = Uri.tryParse(value.trim());
+    if (parsed == null ||
+        !parsed.hasAuthority ||
+        parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty ||
+        parsed.query.isNotEmpty ||
+        parsed.fragment.isNotEmpty ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        (requireHttps && parsed.scheme != 'https') ||
+        !{'', '/', '/api', '/api/'}.contains(parsed.path)) {
+      throw const FormatException(
+        'Enter a valid server origin, such as https://your-service.up.railway.app.',
+      );
+    }
+    return Uri(
+      scheme: parsed.scheme,
+      host: parsed.host,
+      port: parsed.hasPort ? parsed.port : null,
+      path: '/api/',
+    );
+  }
+
+  Future<void> configureBaseUrl(String value) async {
+    final parsed = parseBaseUri(value);
+    await _apiBaseUrlStore.write(parsed.origin);
+    baseUri = parsed;
+  }
+
+  Future<RegistrationResult> register({
+    required String organizationName,
+    required String organizationSlug,
+    required String fullName,
+    required String email,
+    required String phone,
+    required String password,
+    String inviteCode = '',
+  }) async {
+    final response = await _request(
+      'POST',
+      'auth/register',
+      authenticated: false,
+      body: {
+        'organization_name': organizationName.trim(),
+        'organization_slug': organizationSlug.trim(),
+        'full_name': fullName.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        'password': password,
+        'invite_code': inviteCode.trim(),
+        'role': 'enumerator',
+      },
+    );
+    final data = _asMap(response, 'registration');
+    final token = data['token'];
+    final userData = data['user'];
+    if (token is String && token.isNotEmpty && userData is Map) {
+      await tokenStore.write(token);
+      return RegistrationResult(
+        user: UserProfile.fromJson(_asMap(userData, 'registered user')),
+        message: data['message'] as String? ?? 'Workspace access granted.',
+      );
+    }
+    return RegistrationResult(
+      message: data['message'] as String? ??
+          'Your request is waiting for workspace administrator approval.',
+    );
   }
 
   Future<UserProfile> login({

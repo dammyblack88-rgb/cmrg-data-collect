@@ -183,11 +183,11 @@ def main() -> None:
     parser.add_argument("--target-upload-dir", required=True)
     args = parser.parse_args()
     target_database_url = os.getenv("RESTORE_DATABASE_URL")
-    key_text = os.getenv("BACKUP_ENCRYPTION_KEY")
+    from .config import settings
+
+    key_text = os.getenv("BACKUP_ENCRYPTION_KEY") or settings.backup_encryption_key
     if not target_database_url:
         parser.error("Set RESTORE_DATABASE_URL to an isolated, empty restore target")
-    if not key_text:
-        parser.error("Set BACKUP_ENCRYPTION_KEY to the retained backup key")
     restore_encrypted_backup(
         args.encrypted_backup,
         target_database_url,

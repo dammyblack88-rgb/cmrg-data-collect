@@ -38,6 +38,37 @@ class DriftOfflineCollectionStore implements OfflineCollectionStore {
   @override
   Future<List<Assignment>?> readAssignments(int userId) async {
     final database = await _databaseForUser(userId);
+    final cachedProjectAssignments =
+        await (database.select(database.cachedProjectEnumeratorAssignments)
+              ..where((table) => table.userId.equals(userId))
+              ..orderBy([(table) => OrderingTerm.asc(table.assignmentId)]))
+            .get();
+    if (cachedProjectAssignments.isNotEmpty) {
+      return cachedProjectAssignments
+          .map((row) {
+            if (row.enumeratorId != userId) {
+              throw const FormatException(
+                'A saved project assignment belongs to another enumerator.',
+              );
+            }
+            final decoded = jsonDecode(row.payload);
+            if (decoded is! Map<String, dynamic>) {
+              throw const FormatException('A saved assignment is invalid.');
+            }
+            final assignment = Assignment.fromJson(decoded);
+            if (assignment.enumeratorId != userId ||
+                assignment.id != row.assignmentId ||
+                assignment.projectId != row.projectId ||
+                assignment.formId != row.formId) {
+              throw const FormatException(
+                'A saved project assignment does not match its indexed record.',
+              );
+            }
+            return assignment;
+          })
+          .toList(growable: false);
+    }
+
     final row = await (database.select(
       database.cachedAssignmentLists,
     )..where((table) => table.userId.equals(userId))).getSingleOrNull();
@@ -76,24 +107,48 @@ class DriftOfflineCollectionStore implements OfflineCollectionStore {
     }
 
     final database = await _databaseForUser(userId);
-    await database
-        .into(database.cachedAssignmentLists)
-        .insertOnConflictUpdate(
-          CachedAssignmentListsCompanion.insert(
-            userId: Value(userId),
-            payload: jsonEncode(
-              assignments.map((assignment) => assignment.toJson()).toList(),
+    await database.transaction(() async {
+      await (database.delete(
+        database.cachedProjectEnumeratorAssignments,
+      )..where((table) => table.userId.equals(userId))).go();
+      for (final assignment in assignments) {
+        await database
+            .into(database.cachedProjectEnumeratorAssignments)
+            .insert(
+              CachedProjectEnumeratorAssignmentsCompanion.insert(
+                userId: userId,
+                assignmentId: assignment.id,
+                projectId: assignment.projectId,
+                formId: assignment.formId,
+                enumeratorId: assignment.enumeratorId,
+                payload: jsonEncode(assignment.toJson()),
+              ),
+            );
+      }
+      await database
+          .into(database.cachedAssignmentLists)
+          .insertOnConflictUpdate(
+            CachedAssignmentListsCompanion.insert(
+              userId: Value(userId),
+              payload: jsonEncode(
+                assignments.map((assignment) => assignment.toJson()).toList(),
+              ),
             ),
-          ),
-        );
+          );
+    });
   }
 
   @override
   Future<void> deleteAssignments(int userId) async {
     final database = await _databaseForUser(userId);
-    await (database.delete(
-      database.cachedAssignmentLists,
-    )..where((table) => table.userId.equals(userId))).go();
+    await database.transaction(() async {
+      await (database.delete(
+        database.cachedAssignmentLists,
+      )..where((table) => table.userId.equals(userId))).go();
+      await (database.delete(
+        database.cachedProjectEnumeratorAssignments,
+      )..where((table) => table.userId.equals(userId))).go();
+    });
   }
 
   @override

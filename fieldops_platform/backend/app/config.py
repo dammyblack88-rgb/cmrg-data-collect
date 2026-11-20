@@ -1,8 +1,29 @@
-from pydantic import Field
+import os
+import re
+import tempfile
+from pathlib import Path
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from urllib.parse import urlsplit
 from email.utils import parseaddr
+from .runtime_secrets import load_runtime_secrets, runtime_data_dir
+
+
+_runtime_secrets = load_runtime_secrets()
+
+
+def _railway_app_url() -> str:
+    domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+    return f"https://{domain}" if domain and "://" not in domain else domain
+
+
+def _media_directory() -> str:
+    return str(runtime_data_dir() / "media")
+
+
+def _backup_temp_directory() -> str:
+    return str(Path(tempfile.gettempdir()) / "cmrg-backups")
 
 class Settings(BaseSettings):
     database_url: str | None = None
@@ -15,14 +36,23 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, gt=0, le=100)
     database_max_overflow: int = Field(default=5, ge=0, le=100)
     database_pool_timeout_seconds: int = Field(default=30, gt=0, le=300)
-    secret_key: str = "replace-with-a-long-random-secret"
-    owner_email: str = "Shellvijoe43@gmail.com"
+    jwt_secret: str = Field(
+        default_factory=lambda: _runtime_secrets["JWT_SECRET"],
+        validation_alias=AliasChoices("JWT_SECRET", "SECRET_KEY"),
+    )
+    session_secret: str = Field(
+        default_factory=lambda: _runtime_secrets["SESSION_SECRET"],
+    )
+    backup_encryption_key: str = Field(
+        default_factory=lambda: _runtime_secrets["BACKUP_ENCRYPTION_KEY"],
+    )
+    owner_email: str = ""
     cors_origins: str = (
         "http://localhost:5173,"
         "http://127.0.0.1:5173,"
         "http://192.168.1.216:5173"
     )
-    public_app_url: str = ""
+    public_app_url: str = Field(default_factory=_railway_app_url)
     registration_admin_email: str = ""
     smtp_host: str = ""
     smtp_port: int = Field(default=587, gt=0, le=65535)
@@ -37,9 +67,25 @@ class Settings(BaseSettings):
     smtp_sender: str = ""
     smtp_starttls: bool = True
     trusted_proxy_ips: str = ""
+    private_access_required: bool = False
+    private_access_header: str = "CF-Access-Jwt-Assertion"
+    private_access_header_secret: str = ""
+    private_access_ip_allowlist: str = ""
+    cloudflare_access_team_domain: str = ""
+    cloudflare_access_audience: str = ""
+    admin_subdomain: str = ""
     country_code_header: str = "CF-IPCountry"
     country_access_emergency_bypass: bool = False
-    upload_dir: str = "./uploads"
+    upload_dir: str = Field(default_factory=_media_directory)
+    backup_temp_dir: str = Field(default_factory=_backup_temp_directory)
+    promotional_media_dir: str | None = None
+    reverse_geocoder_url: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "CMRG_REVERSE_GEOCODER_URL",
+            "REVERSE_GEOCODER_URL",
+        ),
+    )
     gps_max_accuracy_meters: float = Field(default=100, gt=0, le=10000)
     gps_max_age_seconds: int = Field(default=300, gt=0, le=3600)
     whisper_model: str = "tiny"
@@ -47,6 +93,10 @@ class Settings(BaseSettings):
     whisper_cpu_threads: int = Field(default=2, gt=0, le=32)
     whisper_download_root: str | None = None
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @property
+    def secret_key(self) -> str:
+        return self.jwt_secret
 
     @property
     def resolved_database_url(self) -> str | URL:
@@ -114,6 +164,43 @@ def validate_production_secret(secret_key: str) -> None:
     if (len(normalized) < 43 or len(set(normalized)) < 16
             or normalized.startswith(("replace-", "replace_"))):
         raise RuntimeError("Production requires a unique high-entropy SECRET_KEY of at least 32 random bytes, not an example placeholder")
+
+
+def validate_private_access_settings(configuration: Settings) -> None:
+    header_name = configuration.private_access_header.strip()
+    if not header_name or not header_name.isascii() or not header_name.replace("-", "").isalnum():
+        raise RuntimeError("PRIVATE_ACCESS_HEADER must be a valid HTTP header name")
+    team_domain = configuration.cloudflare_access_team_domain.strip().lower()
+    audience = configuration.cloudflare_access_audience.strip()
+    if bool(team_domain) != bool(audience):
+        raise RuntimeError("CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUDIENCE must be configured together")
+    if team_domain and (
+        "://" in team_domain
+        or "/" in team_domain
+        or ":" in team_domain
+        or not re.fullmatch(r"[a-z0-9.-]+", team_domain)
+    ):
+        raise RuntimeError("CF_ACCESS_TEAM_DOMAIN must be a hostname without a scheme or path")
+    from .rate_limit import parse_trusted_proxy_networks
+
+    allowlist = parse_trusted_proxy_networks(configuration.private_access_ip_allowlist)
+    has_access_provider = bool(
+        configuration.private_access_header_secret
+        or (team_domain and audience)
+        or allowlist
+    )
+    if configuration.private_access_required and not has_access_provider:
+        raise RuntimeError(
+            "PRIVATE_ACCESS_REQUIRED needs a shared header secret, Cloudflare Access audience, or IP allowlist"
+        )
+    admin_host = configuration.admin_subdomain.strip().lower()
+    if admin_host and (
+        "://" in admin_host
+        or "/" in admin_host
+        or ":" in admin_host
+        or not re.fullmatch(r"[a-z0-9.-]+", admin_host)
+    ):
+        raise RuntimeError("ADMIN_SUBDOMAIN must be a hostname without a scheme or path")
 
 
 def validate_sms_webhook_url(webhook_url: str) -> None:

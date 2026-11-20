@@ -61,6 +61,22 @@ ALIASES = {
         "state",
     ),
     "region": ("region", "survey_region"),
+    "lga": ("lga", "local_government_area", "local_govt_area", "local_government"),
+    "landmark": (
+        "landmark",
+        "nearest_landmark",
+        "location_landmark",
+        "nearest_street",
+        "street",
+        "town",
+    ),
+    "household_id": (
+        "household_id",
+        "householdid",
+        "hh_id",
+        "household_code",
+        "respondent_id",
+    ),
     "outlet_code": (
         "retailer_s_code",
         "retailers_code",

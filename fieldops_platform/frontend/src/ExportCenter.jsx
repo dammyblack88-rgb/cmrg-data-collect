@@ -125,7 +125,8 @@ export default function ExportCenter({
       <h3 id="export-center-title">Data export centre</h3>
       <p className="muted">
         Download workspace-authorized submissions as CSV, Excel, JSON, GeoJSON
-        or XML. Date filters use inclusive UTC calendar dates. Respondent
+        XML, or a ZIP bundle containing the filtered CSV and verified media.
+        Date filters use inclusive UTC calendar dates. Respondent
         answers may contain sensitive data; store exports only in approved
         locations. Download a questionnaire codebook for variable labels and
         coded choice values; numeric analysis reports flag potential outliers
@@ -278,6 +279,9 @@ export default function ExportCenter({
         </button>
         <button className="secondary" onClick={() => exportData('xml')}>
           Download XML
+        </button>
+        <button className="secondary" onClick={() => exportData('zip')}>
+          Download ZIP (CSV + media)
         </button>
       </div>
     </section>

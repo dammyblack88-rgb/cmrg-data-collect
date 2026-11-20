@@ -2,6 +2,59 @@
 
 Updated: 2026-11-20
 
+## Current Railway deployment status
+
+The dated sections below record earlier implementation increments and may
+describe behavior that has since changed. The current signup path promotes the
+first registrant to owner, accepts an enumerator workspace code without SMTP,
+and otherwise queues the request for administrator approval. Railway uses
+startup PostgreSQL migrations and persistent generated secrets on `/data`;
+deployment still requires a linked PostgreSQL service, mounted volume, and
+domain. See [RAILWAY_DEPLOYMENT.md](./RAILWAY_DEPLOYMENT.md) for setup and
+remaining release gates. This work has not been deployed or certified for
+production.
+
+## CMRG Ltd brand, field guides, and data-backed coverage — 20 November 2026
+
+- Applied the CMRG Ltd (`RC37852`) coral/black/white identity across the
+  Flutter field app and React Situation Room, including vector logos,
+  light/dark mode controls, and a lightweight native/web data-matrix animation.
+- Added role-oriented mobile and web field guides. The mobile app uses native
+  animation only; no video is bundled in its APK. The React site can stream
+  optional promotional clips on demand when approved media is configured.
+  `/install` provides Android APK and iOS Add to Home Screen guidance; there is
+  no separate native desktop or iOS App Store build.
+- Replaced the Situation Room's decorative coverage globe with counts from
+  its server-returned project, GPS-location, and GPS-tagged submission data.
+  Enumerator position visibility still depends on explicit location sharing,
+  permissions, and connectivity; it is not guaranteed after app termination.
+- Flutter automated verification: `flutter analyze` passed and **116 tests
+  passed**. Backend **177 tests passed** and React **65 tests passed** in the
+  preceding full-suite run. The React production bundle built, with Vite's
+  existing large-chunk advisory. These are local automated checks, not a
+  deployment or authenticated field-work acceptance test.
+- Built the signed universal Android APK and copied it to
+  `C:\Users\acer\Desktop\CMRG_Data_Collect.apk` (**98,952,038 bytes**,
+  SHA-256
+  `6F961F49116F5D9EC6E322BA270AB7FF2B9727C9DA78574571FAE4725B7DDC38`).
+  It contains `armeabi-v7a`, `arm64-v8a`, and `x86_64`; manifest minSdk is 24
+  and targetSdk is 34. v1/v2/v3 signature checks passed. The local
+  self-signed certificate is not production-key approval, and no physical
+  device installation was performed. The existing Wi-Fi installer page and
+  APK endpoint both returned HTTP 200 and serve the same hash on the current
+  office LAN (`http://192.168.0.149:8080/install.html`); that private IP is
+  network-specific and may change.
+- Local browser checks confirmed the responsive sign-in, persisted light/dark
+  appearance after reload, and the Android/iOS `/install` instructions. The
+  unauthenticated Vite preview had no API service, so release discovery
+  returned HTTP 500; authenticated Situation Room operations were not
+  verified in that preview.
+- Still not production-ready: Railway/PostgreSQL startup and migration
+  acceptance, real authenticated cross-platform workflow, media uploads,
+  concurrent fieldwork/load, backup/restore, Android/iOS device acceptance,
+  and independent security/privacy review remain required. Do not treat
+  automated test counts or a release APK as certification.
+
 ## PostgreSQL deployment separation — 20 November 2026
 
 - Production API import no longer creates tables, runs legacy compatibility
@@ -596,14 +649,14 @@ This section supersedes earlier map/GPS statements below that said Flutter track
 - Incident reports and supervisor actions are stored in the database and recorded in the existing audit log. Supervisor endpoints verify organization scope; enumerators can see only their own report history.
 - Additive Alembic revision `0012_field_incidents` creates indexed incident storage. Existing installations are not dropped or reset.
 - Additive Alembic revision `0013_assignment_instructions` adds per-assignment instructions and acknowledgement timestamps. Managers can edit instructions; the assigned enumerator can acknowledge them, with audit events. Editing instructions clears any prior acknowledgement.
-- CMRG staff registration requests, email verification, administrator review, role/department assignment, password recovery, and cookie-session work are present. Public workspace creation and direct public enumerator activation are disabled; the bootstrap-owner exception remains restricted to the configured owner email and one-time bootstrap token.
+- Registration now promotes the first user to workspace owner, supports immediate enumerator enrollment with an administrator-issued workspace join code, and otherwise stores requests for administrator approval. Registration and approval do not require SMTP, email verification, or a bootstrap token. Legacy email-based password recovery remains optional.
 - `research_manager` has project-management permissions through a separate role dependency and does not receive staff-administrator API permissions.
 - The frontend production bundle and existing offline/questionnaire-engine tests pass.
 - Android release builds now fail closed unless a valid private keystore is configured; no CMRG release key or production release package is present. This prevents accidental distribution of an APK signed with the development debug key.
 
 ## Flutter migration — Phase 1: foundation and integration
 
-**Implemented:** The shared `flutter_app/` codebase targets Android, iOS, and Web and connects to existing FastAPI contracts for email/password sign-in, email-verified access requests, password-reset requests, session restoration/logout, assignment listing, manager assignment status/target/instruction updates, enumerator instruction acknowledgement, and manager assignment creation. Managers can list projects with pagination, create projects, update project status, browse active workspace enumerators through a project-scoped manager-only endpoint, and assign project questionnaires with interview targets. Each project has a Flutter questionnaire studio for creating versioned basic flat questionnaires, listing project questionnaires, and importing XLSX/XLS/CSV files through the existing authenticated importer. Imports are attached to the selected project, capped at 20 MB, and use the uploaded filename when the instrument has no title. A simple online interview flow supports text, number, date/time, single/multiple choice, and note fields. Session tokens remain in `flutter_secure_storage`; native release builds require HTTPS. The React client, FastAPI source of truth, and existing records remain in place. The iOS Runner is scaffolded but still needs a macOS/Xcode build and real-device validation.
+**Implemented:** The shared `flutter_app/` codebase targets Android, iOS, and Web and connects to existing FastAPI contracts for email/password sign-in, administrator-approved or workspace-code access, password-reset requests, session restoration/logout, assignment listing, manager assignment status/target/instruction updates, enumerator instruction acknowledgement, and manager assignment creation. The native auth screen lets an operator save the Railway HTTPS server origin in device secure storage; `API_BASE_URL` remains supported at build time. Managers can list projects with pagination, create projects, update project status, browse active workspace enumerators through a project-scoped manager-only endpoint, and assign project questionnaires with interview targets. Each project has a Flutter questionnaire studio for creating versioned basic flat questionnaires, listing project questionnaires, and importing XLSX/XLS/CSV files through the existing authenticated importer. Imports are attached to the selected project, capped at 20 MB, and use the uploaded filename when the instrument has no title. A simple online interview flow supports text, number, date/time, single/multiple choice, and note fields. Session tokens and the configurable API origin remain in `flutter_secure_storage`; native release builds require HTTPS. The React client, FastAPI source of truth, and existing records remain in place. The iOS Runner is scaffolded but still needs a macOS/Xcode build and real-device validation.
 
 **Verified locally:** Flutter static analysis passes and all 48 Flutter tests pass, including encrypted offline storage, immutable submission outbox behavior, safe retry classification, synchronization race handling, basic GPS-question validation, adaptive phone/tablet questionnaire width, API/widget regressions, and denial of stale-cache fallback after HTTP 403. Backend tests verify project-scoped XLSForm import, project ownership isolation, enumerator-directory role/tenant restrictions, assignment creation/version pinning, Situation Room aggregates, and four parser cases. The latest React PWA test suite (37 tests) and production build pass. Flutter Web release and Android debug APK builds both pass. No physical device or live authenticated server acceptance has been performed.
 
@@ -711,7 +764,9 @@ The root `README.md` currently contains NUL bytes rather than readable Markdown.
 
 ## Required production inputs
 
-Before deploying, configure unique secrets and the real environment values in `.env`, including `PUBLIC_APP_URL`, `CORS_ORIGINS`, `REGISTRATION_ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, and `SMTP_FROM_EMAIL`. Keep database and backup keys in CMRG-controlled secrets management and recovery escrow. Use a trusted HTTPS proxy; the default web binding remains loopback-only.
+For the current single-service Railway path, see [RAILWAY_DEPLOYMENT.md](./RAILWAY_DEPLOYMENT.md). SMTP, owner-email allowlists, bootstrap tokens, and manually supplied JWT/session/backup keys are not startup or enrollment requirements. A PostgreSQL service and a persistent writable volume mounted at `/data` are still required; generated secrets persist on that volume. Keep a protected recovery copy of `.secrets.json`. Optional email-based password recovery and notification features need an email provider if used.
+
+Railway packaging and initial migration support do not constitute production certification. Independent security/privacy review, authenticated PostgreSQL load tests, multi-replica rate limiting/WebSocket coordination, backup/restore drills, and physical Android/iOS offline acceptance remain release gates.
 
 ## Zoho SMTP and country access — 20 November 2026
 

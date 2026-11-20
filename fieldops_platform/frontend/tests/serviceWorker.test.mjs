@@ -30,18 +30,20 @@ function loadServiceWorker() {
   return listeners;
 }
 
-test('service worker never intercepts or caches authenticated API GET requests', () => {
+test('service worker never intercepts or caches API GET requests, including promotional media', () => {
   const listeners = loadServiceWorker();
-  let intercepted = false;
-  listeners.fetch({
-    request: {
-      method: 'GET',
-      url: 'https://collect.example.test/api/forms',
-      mode: 'cors',
-    },
-    respondWith: () => { intercepted = true; },
+  const interceptedUrls = [];
+  ['/api/forms', '/api/promotional-videos/welcome'].forEach(path => {
+    listeners.fetch({
+      request: {
+        method: 'GET',
+        url: `https://collect.example.test${path}`,
+        mode: 'cors',
+      },
+      respondWith: () => { interceptedUrls.push(path); },
+    });
   });
-  assert.equal(intercepted, false);
+  assert.deepEqual(interceptedUrls, []);
 });
 
 test('service worker keeps offline app-shell navigation support', () => {

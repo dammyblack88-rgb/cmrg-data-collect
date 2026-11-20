@@ -29,10 +29,10 @@ import {
   relationshipChartData,
 } from './analysisData.js';
 
-const chartColors = ['#2457a6', '#d91e2a', '#218653', '#d88a21', '#6750a4', '#0e7490'];
+const chartColors = ['#F04E45', '#10B981', '#0D0F12', '#D88A21', '#6750A4', '#667085'];
 const reviewColors = {
-  approved: '#218653',
-  rejected: '#c53b48',
+  approved: '#10B981',
+  rejected: '#F04E45',
   needs_correction: '#d88a21',
   pending: '#64748b',
 };
@@ -190,7 +190,7 @@ export function GeographicVisualization({ result }) {
             key={`${point.latitude}-${point.longitude}-${index}`}
             center={[point.latitude, point.longitude]}
             radius={8 + Math.min(18, Math.sqrt(point.count) * 2)}
-            pathOptions={{ color: '#2457a6', fillColor: '#2457a6', fillOpacity: 0.45 }}
+            pathOptions={{ color: '#F04E45', fillColor: '#F04E45', fillOpacity: 0.45 }}
           >
             <Popup>
               <strong>{point.count} submissions</strong>

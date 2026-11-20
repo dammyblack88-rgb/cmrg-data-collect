@@ -676,7 +676,7 @@ export default function AnalysisCenter({ api, setError }) {
                             display: 'block',
                             height: '100%',
                             width: `${Math.min(100, value.percent)}%`,
-                            background: '#2457A6',
+                            background: '#F04E45',
                             borderRadius: 4,
                           }} />
                         </div>

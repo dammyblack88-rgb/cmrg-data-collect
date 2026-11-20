@@ -9,11 +9,12 @@ import sqlite3
 import tarfile
 import unittest
 import uuid
+import zipfile
 from io import BytesIO, StringIO
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pandas as pd
 from openpyxl import load_workbook
@@ -35,7 +36,7 @@ Path(main.settings.upload_dir).mkdir(parents=True, exist_ok=True)
 from app.db import SessionLocal, engine
 from app.backup_crypto import BACKUP_MAGIC, decode_backup_key, decrypt_backup
 from app.backup_restore import restore_encrypted_backup
-from app.models import Assignment, AuditLog, FieldIncident, Form, FormVersion, IdentityVerification, QuestionnaireDraft, LocationPing, MediaAsset, Organization, Project, ProjectMembership, Submission, User, MessengerMessage
+from app.models import AdminAuditLog, Assignment, AuditLog, FieldIncident, Form, FormVersion, IdentityVerification, QuestionnaireDraft, LocationPing, MediaAsset, Organization, Project, ProjectMembership, Submission, User, MessengerMessage
 from sqlalchemy.engine import URL
 
 
@@ -75,6 +76,16 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 access_code="987654",
                 role="supervisor",
             )
+            db.add_all([user, admin, reviewer])
+            db.flush()
+            project = Project(
+                organization_id=organization.id,
+                project_code=f"TEST-{uuid.uuid4().hex[:8]}",
+                name="Geofence test project",
+                created_by=admin.id,
+            )
+            db.add(project)
+            db.flush()
             form = Form(
                 organization_id=organization.id,
                 title="Geofenced survey",
@@ -84,7 +95,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 target_lon=3.4,
                 radius_m=500,
             )
-            db.add_all([user, admin, reviewer, form])
+            db.add(form)
             db.flush()
             form_version = FormVersion(
                 form_id=form.id,
@@ -94,12 +105,23 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 created_by=admin.id,
             )
             db.add(form_version)
+            db.flush()
+            db.add(Assignment(
+                organization_id=organization.id,
+                project_id=project.id,
+                form_id=form.id,
+                form_version_id=form_version.id,
+                enumerator_id=user.id,
+                assigned_by=admin.id,
+                status="active",
+            ))
             db.commit()
             self.organization_id = organization.id
             self.user_id = user.id
             self.admin_id = admin.id
             self.reviewer_id = reviewer.id
             self.form_id = form.id
+            self.project_id = project.id
 
         self.client = TestClient(main.app)
         main.app.dependency_overrides[main.current_user] = self._current_user
@@ -132,6 +154,27 @@ class GeofenceSubmissionTests(unittest.TestCase):
         }
         payload.update(overrides)
         return payload
+
+    def _assign_form_version(self, form_id, version_id):
+        with SessionLocal() as db:
+            assignment = db.query(Assignment).filter_by(
+                organization_id=self.organization_id,
+                project_id=self.project_id,
+                form_id=form_id,
+                enumerator_id=self.user_id,
+            ).first()
+            if assignment is None:
+                assignment = Assignment(
+                    organization_id=self.organization_id,
+                    project_id=self.project_id,
+                    form_id=form_id,
+                    enumerator_id=self.user_id,
+                    assigned_by=self.admin_id,
+                )
+                db.add(assignment)
+            assignment.form_version_id = version_id
+            assignment.status = "active"
+            db.commit()
 
     def _publish_questionnaire_draft(self, draft_id):
         submitted = self.client.post(
@@ -957,9 +1000,9 @@ class GeofenceSubmissionTests(unittest.TestCase):
             params={"project_id": project_id, "hours": 24},
         )
         self.assertEqual(map_data.status_code, 200, map_data.text)
-        self.assertEqual(
+        self.assertIn(
+            {"project_id": project_id, "project_name": "Boundary project"},
             map_data.json()["projects"],
-            [{"project_id": project_id, "project_name": "Boundary project"}],
         )
         self.assertEqual(map_data.json()["boundaries"][0]["geojson"], boundary)
         self.assertTrue(map_data.json()["boundaries"][0]["enforced"])
@@ -1273,6 +1316,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             form_id = form.id
             version_id = version.id
 
+        self._assign_form_version(form_id, version_id)
         answer_rows = [
             {"region": "north", "consent": "yes", "score": 1},
             {"region": "north", "consent": "no", "score": 3},
@@ -1392,6 +1436,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             form_id = form.id
             version_id = version.id
 
+        self._assign_form_version(form_id, version_id)
         for index in range(24):
             latitude = 6.5001 if index < 16 else 6.7001
             longitude = 3.4001 if index < 16 else 3.6001
@@ -2241,15 +2286,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 answers={"new_response": "ok"},
             ),
         )
-        self.assertEqual(current_submission.status_code, 200, current_submission.text)
+        self.assertEqual(current_submission.status_code, 403, current_submission.text)
         with SessionLocal() as db:
             saved = db.query(Submission).filter_by(
                 organization_id=self.organization_id,
             ).order_by(Submission.id).all()
-            self.assertEqual(
-                [submission.form_version_id for submission in saved],
-                [original_version_id, new_version_id],
-            )
+            self.assertEqual([submission.form_version_id for submission in saved], [original_version_id])
             form = db.get(Form, self.form_id)
             self.assertEqual(form.current_version, 2)
             self.assertEqual(form.schema["fields"][0]["name"], "new_response")
@@ -2262,6 +2304,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 name="Versioned fieldwork",
                 created_by=self.admin_id,
             )
+            db.query(Assignment).filter_by(
+                organization_id=self.organization_id,
+                project_id=self.project_id,
+                form_id=self.form_id,
+                enumerator_id=self.user_id,
+            ).update({"status": "paused"})
             db.add(project)
             db.commit()
             project_id = project.id
@@ -2367,6 +2415,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
 
     def test_submission_assignment_ownership_and_legacy_inference(self):
         with SessionLocal() as db:
+            db.query(Assignment).filter_by(
+                organization_id=self.organization_id,
+                project_id=self.project_id,
+                form_id=self.form_id,
+                enumerator_id=self.user_id,
+            ).update({"status": "paused"})
             other_enumerator = User(
                 organization_id=self.organization_id,
                 full_name="Other Enumerator",
@@ -2516,6 +2570,206 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(assignment["instructions"], "Check in with the area supervisor first.")
         self.assertIsNone(assignment["instructions_acknowledged_at"])
 
+    def test_situation_room_map_search_and_private_reverse_geocoding(self):
+        location_schema = {
+            "fields": [
+                {"name": "response", "label": "Response", "type": "text"},
+                {"name": "landmark", "label": "Landmark", "type": "text"},
+                {"name": "lga", "label": "LGA", "type": "text"},
+                {"name": "state", "label": "State", "type": "text"},
+                {"name": "household_id", "label": "Household", "type": "text"},
+                {"name": "access_code", "label": "Access code", "type": "text"},
+            ],
+            "groups": [],
+        }
+        with SessionLocal() as db:
+            db.get(Form, self.form_id).schema = location_schema
+            version = db.query(FormVersion).filter_by(form_id=self.form_id).one()
+            version.schema = location_schema
+            db.commit()
+        response = self.client.post(
+            "/api/submissions",
+            json=self._payload(answers={
+                "response": "ok",
+                "landmark": "Alausa Gate",
+                "lga": "Ikeja",
+                "state": "Lagos",
+                "household_id": "HH-145",
+                "access_code": "AC-991",
+            }),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        submission_id = response.json()["id"]
+        main.app.dependency_overrides[main.require_supervisor] = self._current_admin
+        try:
+            for term in ("Alausa Gate", "Ikeja", "Lagos", "Test Enumerator", "HH-145", "AC-991"):
+                result = self.client.get(
+                    "/api/situation-room/map-data",
+                    params={"hours": 168, "search": term},
+                )
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(
+                    [item["id"] for item in result.json()["interviews"]],
+                    [submission_id],
+                    term,
+                )
+            wildcard = self.client.get(
+                "/api/situation-room/map-data",
+                params={"hours": 168, "search": "%"},
+            )
+            self.assertEqual(wildcard.status_code, 200, wildcard.text)
+            self.assertEqual(wildcard.json()["interviews"], [])
+            too_long = self.client.get(
+                "/api/situation-room/map-data",
+                params={"hours": 168, "search": "x" * 121},
+            )
+            self.assertEqual(too_long.status_code, 422)
+
+            with patch.object(main.settings, "reverse_geocoder_url", ""):
+                field_result = self.client.get(
+                    f"/api/submissions/{submission_id}/location",
+                )
+            self.assertEqual(field_result.status_code, 200, field_result.text)
+            self.assertEqual(field_result.json()["latitude"], 6.5)
+            self.assertEqual(field_result.json()["longitude"], 3.4)
+            self.assertEqual(field_result.json()["accuracy"], 10)
+            self.assertEqual(field_result.json()["landmark"], "Alausa Gate")
+            self.assertEqual(field_result.json()["geocoding_status"], "field_reported")
+
+            geocoder_response = Mock()
+            geocoder_response.status_code = 200
+            geocoder_response.json.return_value = {
+                "name": "CMRG Research Hub",
+                "display_name": "CMRG Research Hub, Allen Avenue, Ikeja, Lagos",
+                "address": {"road": "Allen Avenue", "city": "Ikeja"},
+            }
+            with (
+                patch.object(
+                    main.settings,
+                    "reverse_geocoder_url",
+                    "http://private-geocoder.local",
+                ),
+                patch(
+                    "httpx.AsyncClient.get",
+                    new=AsyncMock(return_value=geocoder_response),
+                ) as geocode,
+            ):
+                reverse_result = self.client.get(
+                    f"/api/submissions/{submission_id}/location",
+                )
+            self.assertEqual(reverse_result.status_code, 200, reverse_result.text)
+            self.assertEqual(
+                reverse_result.json()["landmark"],
+                "CMRG Research Hub · Ikeja",
+            )
+            self.assertEqual(
+                reverse_result.json()["geocoding_status"],
+                "reverse_geocoded",
+            )
+            self.assertTrue(geocode.await_args.args[0].endswith("/reverse"))
+        finally:
+            main.app.dependency_overrides.pop(main.require_supervisor, None)
+
+    def test_audio_review_status_is_persisted_and_written_to_admin_audit(self):
+        response = self.client.post(
+            "/api/submissions",
+            json=self._payload(),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        submission_id = response.json()["id"]
+        audio_contents = b"private-aac-audio"
+        uploaded = self.client.post(
+            f"/api/media?submission_id={submission_id}",
+            files={"file": ("interview.aac", audio_contents, "audio/aac")},
+        )
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        media_id = uploaded.json()["id"]
+        denied = self.client.patch(
+            f"/api/media/{media_id}/review",
+            json={"status": "verified"},
+        )
+        self.assertEqual(denied.status_code, 403, denied.text)
+        with SessionLocal() as db:
+            db.get(User, self.admin_id).role = "situation_room_officer"
+            db.commit()
+        main.app.dependency_overrides[main.require_supervisor] = self._current_admin
+        try:
+            reviewed = self.client.patch(
+                f"/api/media/{media_id}/review",
+                json={"status": "verified"},
+            )
+            self.assertEqual(reviewed.status_code, 200, reviewed.text)
+            self.assertEqual(reviewed.json()["audio_review_status"], "verified")
+            listed = self.client.get(f"/api/submissions/{submission_id}/media")
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual(listed.json()[0]["audio_review_status"], "verified")
+            self.assertIsNotNone(listed.json()[0]["audio_reviewed_at"])
+            with SessionLocal() as db:
+                audit = db.query(AdminAuditLog).filter_by(
+                    action="media.audio_reviewed",
+                    resource_id=str(media_id),
+                ).one()
+                self.assertEqual(audit.details["status"], "verified")
+                self.assertEqual(audit.details["submission_id"], submission_id)
+
+            flagged = self.client.patch(
+                f"/api/media/{media_id}/review",
+                json={"status": "issue", "note": "Audio is incomplete"},
+            )
+            self.assertEqual(flagged.status_code, 200, flagged.text)
+            self.assertEqual(flagged.json()["audio_review_status"], "issue")
+        finally:
+            main.app.dependency_overrides.pop(main.require_supervisor, None)
+
+    def test_filtered_submission_zip_contains_csv_and_integrity_checked_media(self):
+        response = self.client.post(
+            "/api/submissions",
+            json=self._payload(answers={"response": "zip export"}),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        submission_id = response.json()["id"]
+        media_contents = b"audio evidence bytes"
+        uploaded = self.client.post(
+            f"/api/media?submission_id={submission_id}",
+            files={"file": ("../interview.aac", media_contents, "audio/aac")},
+        )
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        main.app.dependency_overrides[main.require_data_access] = self._current_admin
+        try:
+            exported = self.client.get(
+                "/api/submissions/export.zip",
+                params={"project_id": self.project_id},
+            )
+            self.assertEqual(exported.status_code, 200, exported.text)
+            self.assertTrue(exported.headers["content-type"].startswith("application/zip"))
+            with zipfile.ZipFile(BytesIO(exported.content)) as archive:
+                names = archive.namelist()
+                self.assertIn("submissions.csv", names)
+                self.assertIn("media/index.csv", names)
+                media_name = next(name for name in names if name.startswith(f"media/{submission_id}/"))
+                self.assertNotIn("..", media_name)
+                self.assertEqual(archive.read(media_name), media_contents)
+                self.assertIn(
+                    f",{media_name}",
+                    archive.read("media/index.csv").decode("utf-8-sig"),
+                )
+                self.assertIn(
+                    str(submission_id),
+                    archive.read("submissions.csv").decode("utf-8-sig"),
+                )
+
+            with SessionLocal() as db:
+                stored_name = db.get(MediaAsset, uploaded.json()["id"]).stored_name
+            media_path = _temp_path / "uploads" / str(self.organization_id) / stored_name
+            media_path.write_bytes(b"tampered audio evidence")
+            corrupted = self.client.get(
+                "/api/submissions/export.zip",
+                params={"project_id": self.project_id},
+            )
+            self.assertEqual(corrupted.status_code, 409, corrupted.text)
+        finally:
+            main.app.dependency_overrides.pop(main.require_data_access, None)
+
     def test_supervisor_can_review_submission_media_and_access_is_audited(self):
         with SessionLocal() as db:
             project = Project(
@@ -2533,6 +2787,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 user_id=self.user_id,
                 added_by=self.admin_id,
             ))
+            db.query(Assignment).filter_by(
+                organization_id=self.organization_id,
+                project_id=self.project_id,
+                form_id=self.form_id,
+                enumerator_id=self.user_id,
+            ).update({"project_id": project.id})
             db.commit()
         response = self.client.post("/api/submissions", json=self._payload())
         self.assertEqual(response.status_code, 200, response.text)
@@ -3577,7 +3837,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         main.app.dependency_overrides[main.current_user] = lambda: user_by_id(workspace_admin_id)
         backup_dir = _temp_path / "backups"
         temp_dir = _temp_path / "backup-temp"
-        key_text = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+        key_text = main.settings.backup_encryption_key
         try:
             response = self.client.post("/api/admin/backup")
             self.assertEqual(response.status_code, 403)
@@ -3588,7 +3848,8 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 "BACKUP_ENCRYPTION_KEY": "",
             }, clear=False):
                 response = self.client.post("/api/admin/backup")
-                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["encrypted"])
             with patch.dict(os.environ, {
                 "BACKUP_DIR": str(backup_dir),
                 "BACKUP_TEMP_DIR": str(temp_dir),
@@ -3748,6 +4009,9 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(conflict.status_code, 409)
 
     def test_submission_exports_include_form_version_time_enumerator_and_gps(self):
+        with SessionLocal() as db:
+            db.get(Form, self.form_id).project_id = self.project_id
+            db.commit()
         submitted_at = datetime.now(timezone.utc).replace(microsecond=0)
         device_started_at = submitted_at - timedelta(minutes=2)
         device_finished_at = submitted_at - timedelta(seconds=10)
@@ -3874,22 +4138,10 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 response_field.text,
                 '=HYPERLINK("https://example.test","open")',
             )
-            with SessionLocal() as db:
-                project = Project(
-                    organization_id=self.organization_id,
-                    project_code=f"export-{uuid.uuid4().hex[:8]}",
-                    name="Filtered export project",
-                    created_by=self.admin_id,
-                )
-                db.add(project)
-                db.flush()
-                db.get(Form, self.form_id).project_id = project.id
-                project_id = project.id
-                db.commit()
             filtered_csv = self.client.get(
                 "/api/submissions/export.csv",
                 params={
-                    "project_id": project_id,
+                    "project_id": self.project_id,
                     "form_id": self.form_id,
                     "review_status": "pending",
                     "date_from": submitted_at.date().isoformat(),
@@ -3903,7 +4155,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 filtered_export = self.client.get(
                     f"/api/submissions/export.{export_format}",
                     params={
-                        "project_id": project_id,
+                        "project_id": self.project_id,
                         **filters,
                     },
                 )
@@ -3922,7 +4174,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             filtered_xlsx = self.client.get(
                 "/api/submissions/export.xlsx",
                 params={
-                    "project_id": project_id,
+                    "project_id": self.project_id,
                     "form_id": self.form_id,
                     "review_status": "pending",
                     "date_from": submitted_at.date().isoformat(),
@@ -4095,17 +4347,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
         with patch.object(main, "send_email") as send_message:
             response = self.client.post("/api/auth/access-requests", json=payload)
         self.assertEqual(response.status_code, 201, response.text)
-        verification_message = send_message.call_args_list[0].args[2]
-        verification_url = next(line for line in verification_message.splitlines() if "access_verification=" in line)
-        verification_token = parse_qs(urlparse(verification_url).query)["access_verification"][0]
+        send_message.assert_not_called()
         with SessionLocal() as db:
             access_request = db.query(main.AccessRequest).filter_by(email=payload["email"].lower()).one()
             request_id = access_request.id
             self.assertNotEqual(access_request.password_hash, payload["password"])
-            self.assertNotIn(verification_token, access_request.verification_token_hash)
-        with patch.object(main, "send_email"):
-            verified = self.client.post("/api/auth/access-requests/verify", json={"token": verification_token})
-        self.assertEqual(verified.status_code, 200, verified.text)
+            self.assertTrue(access_request.email_verified)
         return payload, request_id
 
     def test_admin_invitation_verifies_personal_email_before_creating_user(self):
@@ -4262,8 +4509,8 @@ class GeofenceSubmissionTests(unittest.TestCase):
         with SessionLocal() as db:
             self.assertIsNone(db.query(User).filter_by(email=email).first())
             request_row = db.query(main.AccessRequest).filter_by(email=email).one()
-            self.assertEqual(request_row.status, "pending_email")
-            self.assertFalse(request_row.email_verified)
+            self.assertEqual(request_row.status, "pending_review")
+            self.assertTrue(request_row.email_verified)
 
     def test_invitation_delivery_failure_does_not_save_a_pending_invitation(self):
         admin_id = self._cmrg_admin_override()
@@ -4312,7 +4559,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         response = self.client.post("/api/admin/users")
         self.assertEqual(response.status_code, 410, response.text)
 
-    def test_registration_requires_strong_confirmed_fields_and_email_then_waits_for_approval(self):
+    def test_registration_requires_strong_fields_without_email_verification(self):
         payload = self._access_request_payload()
         self.assertEqual(
             self.client.post("/api/auth/access-requests", json={**payload, "confirm_email": "other@yahoo.com"}).status_code,
@@ -4329,7 +4576,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 409)
         pending_email = self.client.post("/api/auth/login", json={"email": payload["email"], "password": payload["password"]})
         self.assertEqual(pending_email.status_code, 403)
-        self.assertIn("Verify your email", pending_email.json()["detail"])
+        self.assertIn("waiting for administrator approval", pending_email.json()["detail"])
         self.assertIsNone(pending_email.cookies.get("cmrg_session"))
 
     def test_verified_request_admin_approval_assigns_role_and_uses_revocable_csrf_protected_cookie(self):
@@ -4864,6 +5111,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
             )
             db.add_all([version_a, version_b])
             db.flush()
+            db.query(Assignment).filter_by(
+                organization_id=self.organization_id,
+                project_id=self.project_id,
+                form_id=self.form_id,
+                enumerator_id=self.user_id,
+            ).update({"status": "paused"})
             assignment_a = Assignment(
                 organization_id=self.organization_id,
                 project_id=project_a.id,
@@ -5223,7 +5476,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 self.client.get(
                     f"/api/forms/{form_b_id}/versions/{version_b_id}",
                 ).status_code,
-                403,
+                404,
             )
             self.assertNotEqual(enumerator_b_id, self.user_id)
         finally:

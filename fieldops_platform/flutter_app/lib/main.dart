@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
+import 'core/theme/app_theme_mode_store.dart';
 import 'data/cmrg_api.dart';
 import 'data/interview_draft_store.dart';
 import 'data/native_offline_collection_store_stub.dart'
@@ -13,7 +14,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final offlineStores = offline.createOfflineStores();
   final api = CmrgApi(
-    baseUri: _resolveApiBaseUri(),
+    baseUri: await _resolveApiBaseUri(),
     tokenStore: SecureTokenStore(),
     client: http.Client(),
   );
@@ -25,27 +26,35 @@ Future<void> main() async {
           (kIsWeb ? null : SecureInterviewDraftStore()),
       offlineCollectionStore: offlineStores?.collectionStore,
       submissionOutbox: offlineStores?.submissionOutbox,
+      submittedInterviewArchive: offlineStores?.submittedInterviewArchive,
       mediaOutbox: offlineStores?.mediaOutbox,
       identityCaptureOutbox: offlineStores?.identityCaptureOutbox,
       locationHistoryStore: offlineStores?.locationHistoryStore,
       ensureOfflineKey: offlineStores?.ensureOfflineKey,
       readOfflineKey: offlineStores?.readOfflineKey,
       fieldMessengerStore: offlineStores?.fieldMessengerStore,
+      offlineSessionStore: offlineStores?.offlineSessionStore,
+      themeModeStore: const SecureAppThemeModeStore(),
     ),
   );
 }
 
-Uri? _resolveApiBaseUri() {
+Future<Uri?> _resolveApiBaseUri() async {
+  final storedOrigin = await SecureApiBaseUrlStore().read();
+  if (storedOrigin != null && storedOrigin.trim().isNotEmpty) {
+    try {
+      return CmrgApi.parseBaseUri(storedOrigin);
+    } on FormatException {
+      // Allow the auth screen to replace an invalid locally stored server URL.
+    }
+  }
   const configuredOrigin = String.fromEnvironment('API_BASE_URL');
   if (configuredOrigin.trim().isNotEmpty) {
-    final origin = Uri.tryParse(configuredOrigin.trim());
-    if (origin == null ||
-        !origin.hasAuthority ||
-        (origin.scheme != 'http' && origin.scheme != 'https') ||
-        (kReleaseMode && origin.scheme != 'https')) {
+    try {
+      return CmrgApi.parseBaseUri(configuredOrigin);
+    } on FormatException {
       return null;
     }
-    return origin.replace(path: '/api/', query: '', fragment: '');
   }
   if (kIsWeb) return Uri.parse('${Uri.base.origin}/api/');
   return null;

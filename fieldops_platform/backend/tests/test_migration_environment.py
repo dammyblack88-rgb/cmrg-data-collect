@@ -46,7 +46,7 @@ class MigrationEnvironmentTests(unittest.TestCase):
                 revision = connection.execute(
                     "SELECT version_num FROM alembic_version"
                 ).fetchone()[0]
-                self.assertEqual(revision, "0023_media_transcripts")
+                self.assertEqual(revision, "0026_audio_review_status")
                 tables = {
                     row[0]
                     for row in connection.execute(
@@ -55,6 +55,17 @@ class MigrationEnvironmentTests(unittest.TestCase):
                 }
                 self.assertIn("staff_invitations", tables)
                 self.assertIn("media_transcripts", tables)
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(submissions)")
+                }
+                self.assertIn("project_id", columns)
+                indexes = {
+                    row[1]
+                    for row in connection.execute("PRAGMA index_list(submissions)")
+                }
+                self.assertIn("ix_submissions_project_status", indexes)
+                self.assertIn("ix_submissions_enumerator_project", indexes)
             finally:
                 connection.close()
 

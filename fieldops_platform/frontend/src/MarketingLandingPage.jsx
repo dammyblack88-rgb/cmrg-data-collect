@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
+import BackgroundVideo from './BackgroundVideo.jsx';
+import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 import './MarketingLandingPage.css';
 
 const workflow = [
@@ -22,7 +24,7 @@ const departments = [
     '01',
     'Executive Leadership & Strategy',
     'Guiding market and social research excellence across Nigeria and West Africa.',
-    'RC378525',
+    'RC37852',
   ],
   [
     '02',
@@ -41,12 +43,24 @@ const departments = [
   ],
 ];
 
+const videoStories = [
+  { id: 'brand', title: 'CMRG brand story', description: 'A quick introduction to the CMRG research platform.' },
+  { id: 'gps', title: 'GPS verification', description: 'See how location evidence supports field quality review.' },
+  { id: 'situation-room', title: 'Situation Room', description: 'Follow project activity and incoming fieldwork.' },
+  { id: 'offline-sync', title: 'Offline-first collection', description: 'Keep interviews moving when the network drops.' },
+  { id: 'security', title: 'Secure data workflow', description: 'See the safeguards around field data and review.' },
+  { id: 'virtual-watch', title: 'Virtual Watch', description: 'Monitor authorized field operations at a glance.' },
+  { id: 'coverage', title: 'National coverage', description: 'Explore the reach of CMRG field operations.' },
+];
+
 export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
+  const [activeVideo, setActiveVideo] = useState(null);
+
   return (
     <div className="marketing-site">
       <header className="site-header">
         <a className="site-brand" href="#top" aria-label="CMRG Data Collect home">
-          <span className="brand-mark" aria-hidden="true">C</span>
+          <CmrgBrandLogo compact />
           <span>
             <strong>CMRG <em>DATA COLLECT</em></strong>
             <small>REAL PEOPLE · REAL DATA</small>
@@ -55,6 +69,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
         <nav className="site-nav" aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#platform">Platform</a>
+          <a href="#video-stories">Watch CMRG</a>
           <a href="#departments">Our departments</a>
         </nav>
         <div className="site-actions">
@@ -65,10 +80,11 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
 
       <main>
         <section className="site-hero" id="top" aria-labelledby="hero-title">
-          <img
-            className="site-hero-image"
-            src="/market-interview.jpg"
-            alt=""
+          <BackgroundVideo
+            videoId="welcome"
+            poster="/market-interview.jpg"
+            className="site-hero-video"
+            delayMs={1000}
           />
           <div className="site-hero-shade" />
           <div className="site-hero-content">
@@ -125,6 +141,50 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
           </div>
         </section>
 
+        <section className="video-stories" id="video-stories" aria-labelledby="video-stories-title">
+          <div className="section-heading">
+            <div>
+              <p className="site-eyebrow">CMRG IN THE FIELD</p>
+              <h2 id="video-stories-title">See the work in motion.</h2>
+            </div>
+            <p>Choose a short feature film. The selected clip streams on demand and pauses outside the viewport.</p>
+          </div>
+          <div className="video-stories__layout">
+            <div className="video-stories__stage">
+              {activeVideo ? (
+                <BackgroundVideo
+                  key={activeVideo.id}
+                  videoId={activeVideo.id}
+                  poster="/market-interview.jpg"
+                  className="video-stories__background"
+                  delayMs={0}
+                />
+              ) : (
+                <div className="video-stories__placeholder" />
+              )}
+              <div className="video-stories__stage-copy">
+                <span>{activeVideo ? 'NOW PLAYING · MUTED' : 'SHORT FILMS · STREAM ON DEMAND'}</span>
+                <h3>{activeVideo?.title || 'Fieldwork, connected.'}</h3>
+                <p>{activeVideo?.description || 'Select a story to see how CMRG supports research teams from planning through review.'}</p>
+              </div>
+            </div>
+            <div className="video-stories__choices" aria-label="Choose a CMRG video">
+              {videoStories.map((story) => (
+                <button
+                  type="button"
+                  key={story.id}
+                  className={activeVideo?.id === story.id ? 'is-selected' : ''}
+                  aria-pressed={activeVideo?.id === story.id}
+                  onClick={() => setActiveVideo(story)}
+                >
+                  <span>{story.title}</span>
+                  <small>{story.description}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
         <section className="departments-section" id="departments" aria-labelledby="departments-title">
           <div className="section-heading">
             <div>
@@ -159,7 +219,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
 
       <footer className="site-footer">
         <a className="site-brand" href="#top" aria-label="Back to CMRG Data Collect home">
-          <span className="brand-mark" aria-hidden="true">C</span>
+          <CmrgBrandLogo compact />
           <span><strong>CMRG <em>DATA COLLECT</em></strong><small>REAL PEOPLE · REAL DATA</small></span>
         </a>
         <span>Communication &amp; Marketing Research Group</span>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 
 export default function IntroSplash() {
   const [visible, setVisible] = useState(() => {
@@ -13,7 +14,7 @@ export default function IntroSplash() {
 
   useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const timer = window.setTimeout(() => setVisible(false), reducedMotion ? 50 : 1550);
+    const timer = window.setTimeout(() => setVisible(false), reducedMotion ? 50 : 1200);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -22,9 +23,8 @@ export default function IntroSplash() {
   return (
     <div className="intro-splash" role="status" aria-label="Opening CMRG Data Collect">
       <div className="intro-splash-content">
-        <span className="brand-mark" aria-hidden="true">C</span>
-        <strong>CMRG <em>DATA COLLECT</em></strong>
-        <span>REAL PEOPLE · REAL DATA</span>
+        <CmrgBrandLogo />
+        <span>Initializing field workspace</span>
       </div>
     </div>
   );

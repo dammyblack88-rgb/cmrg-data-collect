@@ -37,6 +37,31 @@ bool _containsBytes(List<int> source, List<int> target) {
 }
 
 void main() {
+  test('server URL input is normalized to the API root', () {
+    expect(
+      CmrgApi.parseBaseUri('https://cmrg.example').toString(),
+      'https://cmrg.example/api/',
+    );
+    expect(
+      CmrgApi.parseBaseUri('https://cmrg.example/api').toString(),
+      'https://cmrg.example/api/',
+    );
+  });
+
+  test('release server URL rejects insecure or ambiguous origins', () {
+    for (final value in [
+      'http://cmrg.example',
+      'https://user:password@cmrg.example',
+      'https://cmrg.example/api/v1',
+      'https://cmrg.example/?redirect=elsewhere',
+    ]) {
+      expect(
+        () => CmrgApi.parseBaseUri(value, requireHttps: true),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('project directory uses the existing paginated API contract', () async {
     final tokenStore = MemoryTokenStore('session-token');
     final api = CmrgApi(

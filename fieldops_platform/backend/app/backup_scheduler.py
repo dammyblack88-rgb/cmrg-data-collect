@@ -14,7 +14,12 @@ BACKUP_PATTERN = re.compile(r"^cmrg-fieldops-\d{8}-\d{6}-\d+\.tar\.gz\.enc$")
 
 
 def _backup_directory() -> Path:
-    return Path(os.getenv("BACKUP_DIR", "./backups")).resolve()
+    from .config import settings
+
+    return Path(os.getenv(
+        "BACKUP_DIR",
+        str(Path(settings.upload_dir).parent / "backups"),
+    )).resolve()
 
 
 def _last_success_path() -> Path:
@@ -50,8 +55,7 @@ def run_backup() -> tuple[str, int]:
     from .config import settings
     from .db import SessionLocal
 
-    key_text = os.getenv("BACKUP_ENCRYPTION_KEY", "")
-    key = decode_backup_key(key_text)
+    key = decode_backup_key(settings.backup_encryption_key)
     directory = _backup_directory()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with SessionLocal() as db:
@@ -59,7 +63,7 @@ def run_backup() -> tuple[str, int]:
             settings.resolved_database_url,
             os.path.abspath(settings.upload_dir),
             str(directory),
-            os.getenv("BACKUP_TEMP_DIR") or None,
+            settings.backup_temp_dir,
             key,
             db,
         )

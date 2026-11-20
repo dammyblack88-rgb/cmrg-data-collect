@@ -1,23 +1,50 @@
-import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid
+import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid, hmac, ipaddress, contextvars
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta, date
 from urllib.parse import quote, urlsplit
 import smtplib
+from pathlib import Path
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form as FormField, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse, Response, JSONResponse
+from fastapi.responses import StreamingResponse, FileResponse, Response, JSONResponse, HTMLResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, func, or_, text
+from sqlalchemy import String, and_, cast, func, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
-from .config import settings, validate_email_settings, validate_odk_central_url, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
+from .config import settings, validate_odk_central_url, validate_private_access_settings, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .security import hash_password, verify_password, make_token, current_user, require_admin
+from .auth_protection import (
+    clear_login_failures,
+    login_lockout_keys,
+    login_retry_after,
+    lock_login_keys,
+    record_login_failure,
+)
+from .security_controls import (
+    PrivateAccessError,
+    create_recovery_codes,
+    create_totp_login_challenge,
+    create_totp_secret,
+    decode_totp_login_challenge,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    recovery_code_hash,
+    totp_provisioning_uri,
+    verify_cloudflare_access,
+    verify_totp,
+)
 from .country_access import audit_country_access_bypass, audit_country_access_exception_use, country_access_decision, country_is_allowed, enforce_country_access, record_country_access_denial, verified_request_country
 from .xlsform import parse_upload
 from .xlsform_export import build_xlsform, XLSFormExportError
@@ -41,6 +68,17 @@ from .transcription_service import (
     transcribe_audio_file,
 )
 
+PROMOTIONAL_VIDEO_FILES = {
+    "welcome": "cmrg-01-welcome-hero-16x9-1080p.mp4",
+    "gps": "cmrg-02-field-gps-verification-16x9-1080p.mp4",
+    "situation-room": "cmrg-03-situation-room-live-16x9-1080p.mp4",
+    "offline-sync": "cmrg-04-offline-first-sync-16x9-1080p.mp4",
+    "security": "cmrg-05-security-pipeline-16x9-1080p.mp4",
+    "virtual-watch": "cmrg-06-virtual-watch-radar-16x9-1080p.mp4",
+    "coverage": "cmrg-07-national-coverage-globe-16x9-1080p.mp4",
+    "brand": "cmrg-08-brand-bumper-16x9-1080p.mp4",
+}
+
 def normalize_trusted_origin(value: str) -> str | None:
     value = (value or "").strip()
     if not value or value == "*":
@@ -58,30 +96,59 @@ def normalize_trusted_origin(value: str) -> str | None:
     port = f":{parsed.port}" if parsed.port is not None else ""
     return f"{parsed.scheme.lower()}://{host}{port}"
 
-if os.getenv("ENVIRONMENT", "development").lower() == "production":
-    validate_production_secret(settings.secret_key)
+def validate_runtime_configuration() -> None:
+    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+        return
+    validate_production_secret(settings.jwt_secret)
+    validate_production_secret(settings.session_secret)
+    validate_private_access_settings(settings)
     validate_production_database(
         settings.resolved_database_url,
         require_tls=settings.database_require_tls,
     )
-    configured_origins = [value.strip() for value in settings.cors_origins.split(",")]
+    configured_origins = [value.strip() for value in settings.cors_origins.split(",") if value.strip()]
     if "*" in configured_origins or any(
         not normalize_trusted_origin(value) for value in configured_origins
     ):
         raise RuntimeError("Production CORS_ORIGINS must list explicit trusted origins")
     try:
-        decode_backup_key(os.getenv("BACKUP_ENCRYPTION_KEY", ""))
+        decode_backup_key(settings.backup_encryption_key)
     except ValueError as exc:
-        raise RuntimeError("Production requires a valid BACKUP_ENCRYPTION_KEY") from exc
-    if not os.getenv("BACKUP_TEMP_DIR"):
-        raise RuntimeError("Production requires BACKUP_TEMP_DIR on protected ephemeral storage")
-    try:
-        validate_sms_webhook_url(os.getenv("SMS_WEBHOOK_URL", ""))
-    except RuntimeError as exc:
-        raise RuntimeError("Production SMS_WEBHOOK_URL must use HTTPS") from exc
+        raise RuntimeError("The persistent runtime backup key is invalid") from exc
+    if settings.public_app_url:
+        validate_public_app_url(settings.public_app_url)
+    if not settings.country_code_header.isascii() or not settings.country_code_header.replace("-", "").isalnum():
+        raise RuntimeError("COUNTRY_CODE_HEADER must be a valid HTTP header name")
+    validate_sms_webhook_url(os.getenv("SMS_WEBHOOK_URL", ""))
     validate_odk_central_url(os.getenv("ODK_CENTRAL_URL", ""))
-    validate_email_settings(settings)
-    validate_public_app_url(settings.public_app_url)
+
+
+def run_database_migrations() -> None:
+    backend_dir = Path(__file__).resolve().parents[1]
+    migration_config = Config(str(backend_dir / "alembic.ini"))
+    migration_config.set_main_option("script_location", str(backend_dir / "alembic"))
+    if engine.dialect.name != "postgresql":
+        command.upgrade(migration_config, "head")
+        return
+    lock_id = 0x434D5247
+    with engine.connect() as connection:
+        connection.execute(text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": lock_id})
+        try:
+            command.upgrade(migration_config, "head")
+        finally:
+            connection.execute(text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id})
+            connection.commit()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    if production:
+        validate_runtime_configuration()
+    os.makedirs(settings.upload_dir, exist_ok=True)
+    if production:
+        await run_in_threadpool(run_database_migrations)
+    yield
 
 def initialize_development_schema(target_engine):
     Base.metadata.create_all(bind=target_engine)
@@ -103,6 +170,42 @@ def initialize_development_schema(target_engine):
             if "assignment_id" not in columns:
                 connection.execute(text("ALTER TABLE submissions ADD COLUMN assignment_id INTEGER REFERENCES assignments(id)"))
                 connection.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_assignment_id ON submissions (assignment_id)"))
+            if "project_id" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN project_id INTEGER REFERENCES projects(id)"))
+            connection.execute(text(
+                "UPDATE submissions SET project_id = "
+                "(SELECT project_id FROM forms WHERE forms.id = submissions.form_id) "
+                "WHERE project_id IS NULL"
+            ))
+            connection.execute(text(
+                "UPDATE submissions SET project_id = "
+                "(SELECT project_id FROM assignments WHERE assignments.id = submissions.assignment_id) "
+                "WHERE project_id IS NULL AND assignment_id IS NOT NULL"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_submissions_project_status "
+                "ON submissions (project_id, review_status)"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_submissions_enumerator_project "
+                "ON submissions (enumerator_id, project_id)"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_submissions_org_created_at "
+                "ON submissions (organization_id, submitted_at)"
+            ))
+    if "projects" in inspector.get_table_names():
+        with target_engine.begin() as connection:
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_projects_org_created_at "
+                "ON projects (organization_id, created_at)"
+            ))
+    if "assignments" in inspector.get_table_names():
+        with target_engine.begin() as connection:
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_assignments_enumerator_project "
+                "ON assignments (enumerator_id, project_id)"
+            ))
     if "users" in inspector.get_table_names():
         columns = {column["name"] for column in inspector.get_columns("users")}
         with target_engine.begin() as connection:
@@ -114,13 +217,22 @@ def initialize_development_schema(target_engine):
                 connection.execute(text("ALTER TABLE users ADD COLUMN department VARCHAR(80) NOT NULL DEFAULT ''"))
             if "email_verified" not in columns:
                 connection.execute(text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "totp_enabled" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT FALSE"))
+            if "totp_secret_encrypted" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN totp_secret_encrypted TEXT"))
+            if "totp_pending_secret_encrypted" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN totp_pending_secret_encrypted TEXT"))
+            if "totp_recovery_hashes" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_hashes JSON"))
 
 
 if os.getenv("ENVIRONMENT", "development").lower() != "production":
     initialize_development_schema(engine)
-os.makedirs(settings.upload_dir, exist_ok=True)
-app = FastAPI(title="CMRG Data Collect API", version="1.2.1")
+app = FastAPI(title="CMRG Data Collect API", version="1.2.1", lifespan=lifespan)
 logger = logging.getLogger("cmrg.api")
+_dummy_login_password_hash = hash_password(secrets.token_urlsafe(32))
+_audit_client_ip = contextvars.ContextVar("cmrg_audit_client_ip", default="")
 
 def trusted_origin_values() -> set[str]:
     origins: set[str] = set()
@@ -136,6 +248,7 @@ def trusted_origin_values() -> set[str]:
 
 _trusted_origins = trusted_origin_values()
 _trusted_proxy_networks = parse_trusted_proxy_networks(settings.trusted_proxy_ips)
+_private_access_networks = parse_trusted_proxy_networks(settings.private_access_ip_allowlist)
 app.add_middleware(CORSMiddleware, allow_origins=sorted(_trusted_origins),
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 sockets: dict[int, set[WebSocket]] = {}
@@ -145,6 +258,29 @@ LOCATION_STALE_AFTER_SECONDS = 90
 _rate_events: dict[str, list[float]] = {}
 OTP_RESEND_COOLDOWN_SECONDS = 60
 OTP_MAX_REQUESTS_PER_HOUR = 5
+
+
+def _new_csrf_token() -> str:
+    nonce = secrets.token_urlsafe(24)
+    signature = hmac.new(
+        settings.session_secret.encode(),
+        nonce.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{nonce}.{signature}"
+
+
+def _valid_csrf_token(token: str) -> bool:
+    if "." not in token:
+        return bool(token)
+    nonce, signature = token.rsplit(".", 1)
+    expected = hmac.new(
+        settings.session_secret.encode(),
+        nonce.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return bool(nonce) and secrets.compare_digest(signature, expected)
+
 
 @app.middleware("http")
 async def request_rate_limit(request: Request, call_next):
@@ -161,12 +297,125 @@ async def request_rate_limit(request: Request, call_next):
         authorization = request.headers.get("authorization", "")
         csrf_cookie = request.cookies.get("cmrg_csrf", "")
         csrf_header = request.headers.get("x-csrf-token", "")
-        if not authorization and (not csrf_cookie or not secrets.compare_digest(csrf_cookie, csrf_header)):
+        if not authorization and (
+            not csrf_cookie
+            or not secrets.compare_digest(csrf_cookie, csrf_header)
+            or not _valid_csrf_token(csrf_cookie)
+        ):
             return JSONResponse({"detail": "CSRF token is missing or invalid"}, status_code=403)
     events.append(now); _rate_events[key] = events
     if len(_rate_events) > 10000:
         for k in list(_rate_events)[:2000]: _rate_events.pop(k, None)
     return await call_next(request)
+
+
+def is_admin_surface(path: str) -> bool:
+    if path == "/robots.txt" or path == "/health" or path.startswith("/install"):
+        return False
+    if path.startswith("/api/"):
+        return (
+            path.startswith(("/api/admin/", "/api/virtual-watch", "/api/live/"))
+            or path in {"/api/situation-room", "/api/analysis"}
+            or path.startswith("/api/submissions/export")
+        )
+    return True
+
+
+async def private_access_allowed(request: Request) -> bool:
+    client_ip = rate_limit_client_ip(request, _trusted_proxy_networks)
+    if _private_access_networks:
+        try:
+            address = ipaddress.ip_address(client_ip)
+        except ValueError:
+            return False
+        if not any(address in network for network in _private_access_networks):
+            return False
+
+    has_header_provider = bool(
+        settings.private_access_header_secret
+        or (
+            settings.cloudflare_access_team_domain
+            and settings.cloudflare_access_audience
+        )
+    )
+    if has_header_provider:
+        value = request.headers.get(settings.private_access_header, "")
+        secret_valid = bool(settings.private_access_header_secret) and secrets.compare_digest(
+            value,
+            settings.private_access_header_secret,
+        )
+        cloudflare_valid = False
+        if (
+            not secret_valid
+            and settings.cloudflare_access_team_domain
+            and settings.cloudflare_access_audience
+            and value
+        ):
+            try:
+                cloudflare_valid = await verify_cloudflare_access(value)
+            except PrivateAccessError as exc:
+                logger.warning("Cloudflare Access verification unavailable: %s", exc)
+        return secret_valid or cloudflare_valid
+    return bool(_private_access_networks)
+
+
+@app.middleware("http")
+async def security_boundary(request: Request, call_next):
+    path = request.url.path
+    if is_admin_surface(path):
+        configured_admin_host = settings.admin_subdomain.strip().lower()
+        if configured_admin_host and (request.url.hostname or "").lower() != configured_admin_host:
+            return Response(status_code=404)
+        if settings.private_access_required or _private_access_networks:
+            if request.method != "OPTIONS" and not await private_access_allowed(request):
+                return Response(status_code=404)
+
+    audit_ip_token = _audit_client_ip.set(
+        rate_limit_client_ip(request, _trusted_proxy_networks)
+    )
+    try:
+        response = await call_next(request)
+    finally:
+        _audit_client_ip.reset(audit_ip_token)
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive, nosnippet"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=(self)"
+    try:
+        del response.headers["X-Powered-By"]
+    except KeyError:
+        pass
+    try:
+        del response.headers["Server"]
+    except KeyError:
+        pass
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if path.startswith("/api/"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        if "/auth/" in path or is_admin_surface(path):
+            response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def generic_unknown_route_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404 and exc.detail == "Not Found":
+        return Response(status_code=404)
+    return await http_exception_handler(request, exc)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots_txt():
+    return Response(
+        content="User-agent: *\nDisallow: /\n",
+        media_type="text/plain",
+        headers={"X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet"},
+    )
+
 
 def get_org(user: User, db: Session) -> Organization:
     org = db.get(Organization, user.organization_id)
@@ -285,6 +534,13 @@ def _supervisor_enumerator_ids(user: User, db: Session, active_only: bool = Fals
 
 
 def _form_project_access(form: Form, user: User, db: Session) -> bool:
+    if user.role == "enumerator":
+        return db.query(Assignment.id).filter_by(
+            organization_id=user.organization_id,
+            form_id=form.id,
+            enumerator_id=user.id,
+            status="active",
+        ).first() is not None
     if user.role != "supervisor":
         return True
     if form.project_id is not None and _supervisor_project_ids(user, db).filter(
@@ -550,6 +806,45 @@ def health():
         raise HTTPException(503, "Database is unavailable") from exc
     return {"status": "ok", "service": "CMRG Data Collect API", "database": "ok"}
 
+
+@app.get("/api/internal/private-access-check", include_in_schema=False)
+async def internal_private_access_check(request: Request):
+    configured_gate = (
+        settings.private_access_required
+        or bool(_private_access_networks)
+        or bool(settings.admin_subdomain)
+    )
+    if not configured_gate:
+        return Response(status_code=204)
+    if settings.admin_subdomain and (
+        (request.url.hostname or "").lower() != settings.admin_subdomain.strip().lower()
+    ):
+        return Response(status_code=404)
+    if (settings.private_access_required or _private_access_networks) and not await private_access_allowed(request):
+        return Response(status_code=404)
+    return Response(status_code=204)
+
+
+@app.get("/api/promotional-videos/{video_id}")
+def get_promotional_video(video_id: str):
+    filename = PROMOTIONAL_VIDEO_FILES.get(video_id)
+    if not filename:
+        raise HTTPException(404, "Promotional video not found")
+    if not settings.promotional_media_dir:
+        raise HTTPException(503, "Promotional videos are not configured")
+    media_dir = Path(settings.promotional_media_dir).expanduser().resolve()
+    video_path = (media_dir / filename).resolve()
+    if video_path.parent != media_dir or not video_path.is_file():
+        raise HTTPException(404, "Promotional video not found")
+    return FileResponse(
+        video_path,
+        media_type="video/mp4",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
 @app.post("/api/auth/phone/request-otp")
 async def request_phone_otp(payload: dict, db: Session = Depends(get_db)):
     import httpx
@@ -623,26 +918,73 @@ def access_link(request: Request, parameter: str, raw_token: str) -> str:
     return f"{origin}/?{parameter}={quote(raw_token)}"
 
 
-def set_session_cookies(response: Response, token: str, remember_device: bool = False) -> None:
+def set_session_cookies(
+    response: Response,
+    token: str,
+    remember_device: bool = False,
+    *,
+    admin: bool = False,
+) -> None:
     secure = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    same_site = "strict" if admin else "lax"
     response.set_cookie(
         "cmrg_session",
         token,
         max_age=30 * 24 * 60 * 60 if remember_device else None,
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=same_site,
         path="/",
     )
     response.set_cookie(
         "cmrg_csrf",
-        secrets.token_urlsafe(24),
+        _new_csrf_token(),
         max_age=30 * 24 * 60 * 60 if remember_device else None,
         httponly=False,
         secure=secure,
-        samesite="lax",
+        samesite=same_site,
         path="/",
     )
+
+
+def issue_user_session(
+    response: Response,
+    request: Request | None,
+    user: User,
+    organization: Organization,
+    db: Session,
+    *,
+    remember_device: bool = False,
+) -> dict:
+    admin = user.role in {"org_admin", "platform_admin", "super_admin"}
+    browser_client = bool(request and request.headers.get("x-cmrg-client") == "web")
+    web_session_id = None
+    if browser_client and admin:
+        web_session_id = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        db.add(AdminWebSession(
+            user_id=user.id,
+            session_hash=hashlib.sha256(web_session_id.encode("utf-8")).hexdigest(),
+            created_at=now,
+            last_activity_at=now,
+            expires_at=now + timedelta(hours=8),
+        ))
+    token = make_token(
+        user.id,
+        user.token_version,
+        remember_device=remember_device and not (browser_client and admin),
+        web_session_id=web_session_id,
+    )
+    set_session_cookies(
+        response,
+        token,
+        remember_device=remember_device and not (browser_client and admin),
+        admin=admin,
+    )
+    result = {"user": user_data(user, organization)}
+    if not browser_client:
+        result["token"] = token
+    return result
 
 
 def utc_aware(value: datetime) -> datetime:
@@ -673,7 +1015,7 @@ def deliver_email(recipient: str, subject: str, body: str, category: str = "syst
 
 
 @app.post("/api/auth/access-requests", status_code=201)
-def create_access_request(data: AccessRequestIn, request: Request, db: Session = Depends(get_db)):
+def create_access_request(data: AccessRequestIn, db: Session = Depends(get_db)):
     email = str(data.email).strip().lower()
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(409, "An account with this email already exists. Sign in or contact a CMRG administrator.")
@@ -685,7 +1027,6 @@ def create_access_request(data: AccessRequestIn, request: Request, db: Session =
         raise HTTPException(409, "An access request for this email is already in progress.")
 
     org = cmrg_workspace(db)
-    token = secrets.token_urlsafe(32)
     access_request = AccessRequest(
         organization_id=org.id,
         full_name=data.full_name.strip(),
@@ -695,31 +1036,17 @@ def create_access_request(data: AccessRequestIn, request: Request, db: Session =
         department=data.department,
         requested_role=data.requested_role,
         reason=data.reason.strip(),
-        status="pending_email",
-        email_verified=False,
-        verification_token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        verification_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
-        verification_sent_at=datetime.now(timezone.utc),
+        status="pending_review",
+        email_verified=True,
     )
     db.add(access_request)
     db.flush()
     registration_event(db, access_request, "request.created")
-    link = access_link(request, "access_verification", token)
-    try:
-        send_email(
-            email,
-            "Verify your CMRG Data Collect access request",
-            f"Hello {access_request.full_name},\n\n"
-            "Confirm that you own this email address to submit your CMRG access request for administrator review:\n"
-            f"{link}\n\nThis link expires in 24 hours. If you did not make this request, you can ignore this email.",
-            category="verification",
-        )
-    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
-        db.rollback()
-        logger.error("Access-request verification email failed (%s)", type(exc).__name__)
-        raise HTTPException(503, "We could not deliver the verification email. Check the address or try again later.") from exc
     db.commit()
-    return {"message": "Access request created. Check your email to verify your address before administrator review."}
+    return {
+        "message": "Access request created. A CMRG administrator can approve it from the Situation Room.",
+        "status": "pending_review",
+    }
 
 
 @app.post("/api/auth/access-requests/verify")
@@ -791,15 +1118,8 @@ def submit_requested_information(data: AccessRequestInformationIn, db: Session =
     access_request.reason = (access_request.reason + "\n\nAdditional information:\n" + data.additional_information.strip()).strip()
     access_request.status = "pending_review"
     registration_event(db, access_request, "information.provided")
-    db.flush()
-    try:
-        mail_admin_for_access_request(access_request)
-    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
-        db.rollback()
-        logger.error("Additional-information administrator notification failed (%s)", type(exc).__name__)
-        raise HTTPException(503, "CMRG notification delivery is unavailable. Please retry later.") from exc
     db.commit()
-    return {"message": "Additional information was sent to CMRG for review."}
+    return {"message": "Additional information was saved for CMRG administrator review."}
 
 
 @app.post("/api/auth/register-enumerator", status_code=410)
@@ -808,16 +1128,77 @@ def register_enumerator():
 
 
 @app.post("/api/auth/register")
-def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)):
+def register(
+    data: RegisterIn,
+    response: Response,
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    bind = db.get_bind()
+    if bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": 0x434D5247})
+    elif bind.dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
     email = data.email.strip().lower()
-    if email != settings.owner_email.strip().lower() or data.organization_slug != "cmrg":
-        raise HTTPException(403, "Public workspace creation is disabled. Submit a CMRG staff access request instead.")
     if db.query(User).filter(func.lower(User.email) == email).first():
-        raise HTTPException(409, "The CMRG bootstrap account already exists.")
-    expected_bootstrap = os.getenv("BOOTSTRAP_ADMIN_TOKEN", "")
-    if not expected_bootstrap or not secrets.compare_digest(data.bootstrap_token, expected_bootstrap):
-        raise HTTPException(403, "A valid platform bootstrap token is required for the configured CMRG owner account.")
-    org = cmrg_workspace(db)
+        raise HTTPException(409, "An account with this email already exists.")
+
+    has_users = db.query(User.id).limit(1).first() is not None
+    org = db.query(Organization).filter_by(slug=data.organization_slug).first()
+    if not has_users:
+        if org is None:
+            org = Organization(
+                name=data.organization_name.strip(),
+                slug=data.organization_slug,
+                owner_email=email,
+                internal_cmrg=data.organization_slug == "cmrg",
+            )
+            db.add(org)
+            db.flush()
+        else:
+            org.owner_email = email
+        role = "super_admin"
+    else:
+        if org is None:
+            raise HTTPException(404, "Workspace not found. Check the workspace slug and try again.")
+        invite_code = data.invite_code.strip().upper()
+        expected_code_hash = hashlib.sha256(invite_code.encode()).hexdigest() if invite_code else ""
+        if invite_code and org.join_code_hash and secrets.compare_digest(
+            expected_code_hash,
+            org.join_code_hash,
+        ):
+            role = "enumerator"
+        else:
+            open_request = db.query(AccessRequest).filter(
+                AccessRequest.organization_id == org.id,
+                func.lower(AccessRequest.email) == email,
+                AccessRequest.status.in_(("pending_review", "info_requested")),
+            ).first()
+            if open_request:
+                raise HTTPException(409, "An access request for this email is already awaiting review.")
+            access_request = AccessRequest(
+                organization_id=org.id,
+                full_name=data.full_name.strip(),
+                email=email,
+                phone=data.phone.strip(),
+                password_hash=hash_password(data.password),
+                department=data.department or "Field Operations",
+                requested_role="Enumerator",
+                reason="Workspace signup awaiting administrator approval",
+                status="pending_review",
+                email_verified=True,
+            )
+            db.add(access_request)
+            db.flush()
+            registration_event(db, access_request, "request.created")
+            db.commit()
+            response.status_code = 202
+            return {
+                "status": "pending_review",
+                "message": "Your request is waiting for workspace administrator approval.",
+            }
+
     user = User(
         organization_id=org.id,
         full_name=data.full_name.strip(),
@@ -825,16 +1206,22 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
         phone=data.phone.strip(),
         password_hash=hash_password(data.password),
         access_code="".join(secrets.choice(string.digits) for _ in range(6)),
-        role="super_admin",
-        department="Administration",
+        role=role,
+        department=data.department or ("Administration" if role == "super_admin" else "Field Operations"),
         email_verified=True,
+        active=True,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.flush()
+        result = issue_user_session(response, request, user, org, db)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "An account with this email or workspace slug already exists.") from exc
     db.refresh(user)
-    token = make_token(user.id, user.token_version)
-    set_session_cookies(response, token)
-    return {"token": token, "user": user_data(user, org)}
+    result["user"] = user_data(user, org)
+    return result
 
 
 @app.post("/api/auth/staff-invitations/accept")
@@ -887,12 +1274,34 @@ def accept_staff_invitation(data: StaffInvitationAcceptIn, db: Session = Depends
 @app.post("/api/auth/login")
 def login(data: LoginIn, response: Response, request: Request, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
+    client_ip = rate_limit_client_ip(request, _trusted_proxy_networks)
+    lockout_keys = login_lockout_keys(email, client_ip)
+    lock_login_keys(db, lockout_keys)
+    retry_after = login_retry_after(db, lockout_keys)
+    if retry_after:
+        raise HTTPException(
+            429,
+            "Too many sign-in attempts. Try again after the lockout period.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     user = db.query(User).filter(func.lower(User.email) == email).first()
+    if user and user.role in {"org_admin", "platform_admin", "super_admin"}:
+        configured_admin_host = settings.admin_subdomain.strip().lower()
+        if configured_admin_host and (request.url.hostname or "").lower() != configured_admin_host:
+            return Response(status_code=404)
     if not user:
         access_request = db.query(AccessRequest).filter(
             func.lower(AccessRequest.email) == email,
         ).order_by(AccessRequest.created_at.desc()).first()
-        if access_request and access_request.password_hash and verify_password(data.password, access_request.password_hash):
+        candidate_hash = (
+            access_request.password_hash
+            if access_request and access_request.password_hash
+            else _dummy_login_password_hash
+        )
+        if access_request and access_request.password_hash and verify_password(data.password, candidate_hash):
+            clear_login_failures(db, lockout_keys)
+            db.commit()
             messages = {
                 "pending_email": "Verify your email address before your CMRG access request can be reviewed.",
                 "pending_review": "Your email is verified. Your CMRG access request is waiting for administrator approval.",
@@ -901,31 +1310,170 @@ def login(data: LoginIn, response: Response, request: Request, db: Session = Dep
             }
             if access_request.status in messages:
                 raise HTTPException(403, messages[access_request.status])
+        else:
+            record_login_failure(db, lockout_keys)
+            db.commit()
         raise HTTPException(401, "Incorrect email or password")
     if not verify_password(data.password, user.password_hash):
+        record_login_failure(db, lockout_keys)
+        db.commit()
         raise HTTPException(401, "Incorrect email or password")
     if not user.active:
+        clear_login_failures(db, lockout_keys)
+        db.commit()
         raise HTTPException(403, "Your CMRG account is suspended. Contact an administrator.")
     if not user.email_verified:
+        clear_login_failures(db, lockout_keys)
+        db.commit()
         raise HTTPException(403, "Verify your email address before signing in.")
     enforce_country_access(request, user, db)
+    clear_login_failures(db, lockout_keys)
+    if user.totp_enabled:
+        challenge, challenge_id, challenge_expires_at = create_totp_login_challenge(
+            user.id,
+            user.token_version,
+        )
+        db.add(AdminMfaChallenge(
+            user_id=user.id,
+            challenge_hash=hashlib.sha256(challenge_id.encode("utf-8")).hexdigest(),
+            expires_at=challenge_expires_at,
+        ))
+        write_audit(db, user, "auth.mfa_challenge.created", "user", user.id, {})
+        db.commit()
+        return {
+            "mfa_required": True,
+            "challenge": challenge,
+            "expires_in": 180,
+        }
     write_audit(db, user, "auth.login", "user", user.id, {})
+    result = issue_user_session(
+        response,
+        request,
+        user,
+        get_org(user, db),
+        db,
+        remember_device=data.remember_device,
+    )
     db.commit()
-    token = make_token(user.id, user.token_version, remember_device=data.remember_device)
-    set_session_cookies(response, token, data.remember_device)
-    return {"token": token, "user": user_data(user, get_org(user, db))}
+    return result
+
+
+@app.post("/api/auth/mfa/verify")
+def verify_admin_login_mfa(
+    payload: dict,
+    response: Response,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    challenge = str(payload.get("challenge", ""))
+    code = str(payload.get("code", "")).strip()
+    decoded = decode_totp_login_challenge(challenge)
+    if not decoded:
+        raise HTTPException(401, "The sign-in challenge is invalid or expired.")
+    user_id, token_version, challenge_id = decoded
+    user = db.get(User, user_id)
+    if (
+        not user
+        or not user.active
+        or not user.totp_enabled
+        or user.token_version != token_version
+        or user.role not in {"org_admin", "platform_admin", "super_admin"}
+    ):
+        raise HTTPException(401, "The sign-in challenge is invalid or expired.")
+
+    client_ip = rate_limit_client_ip(request, _trusted_proxy_networks)
+    keys = login_lockout_keys(user.email, client_ip)
+    lock_login_keys(db, keys)
+    retry_after = login_retry_after(db, keys)
+    if retry_after:
+        raise HTTPException(
+            429,
+            "Too many verification attempts. Try again after the lockout period.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    challenge_hash = hashlib.sha256(challenge_id.encode("utf-8")).hexdigest()
+    challenge_row = db.query(AdminMfaChallenge).filter_by(
+        user_id=user.id,
+        challenge_hash=challenge_hash,
+    ).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if (
+        not challenge_row
+        or challenge_row.consumed_at is not None
+        or utc_aware(challenge_row.expires_at) <= now
+    ):
+        raise HTTPException(401, "The sign-in challenge is invalid or expired.")
+
+    secret = decrypt_totp_secret(user.totp_secret_encrypted or "")
+    verified = verify_totp(secret, code, now)
+    recovery_hashes = list(user.totp_recovery_hashes or [])
+    recovery_match_index = None
+    if not verified and code:
+        submitted_hash = recovery_code_hash(code)
+        for index, stored_hash in enumerate(recovery_hashes):
+            if secrets.compare_digest(submitted_hash, stored_hash):
+                recovery_match_index = index
+        verified = recovery_match_index is not None
+
+    if not verified:
+        record_login_failure(db, keys, now)
+        db.add(AdminAuditLog(
+            organization_id=user.organization_id,
+            actor_id=user.id,
+            action="auth.mfa.failed",
+            resource_type="user",
+            resource_id=str(user.id),
+            source_ip_hash=hmac.new(
+                settings.session_secret.encode("utf-8"),
+                client_ip.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest(),
+            details={"reason": "invalid_code"},
+            created_at=now,
+        ))
+        db.commit()
+        raise HTTPException(401, "The verification code is incorrect.")
+
+    if recovery_match_index is not None:
+        recovery_hashes.pop(recovery_match_index)
+        user.totp_recovery_hashes = recovery_hashes
+    challenge_row.consumed_at = now
+    clear_login_failures(db, keys)
+    write_audit(db, user, "auth.mfa.completed", "user", user.id, {
+        "recovery_code_used": recovery_match_index is not None,
+    })
+    result = issue_user_session(
+        response,
+        request,
+        user,
+        get_org(user, db),
+        db,
+    )
+    db.commit()
+    return result
 
 
 @app.post("/api/auth/logout", status_code=204)
-def logout(response: Response, background_tasks: BackgroundTasks,
+def logout(response: Response, request: Request, background_tasks: BackgroundTasks,
            user: User = Depends(current_user), db: Session = Depends(get_db)):
     user.token_version += 1
+    web_session_id = getattr(request.state, "admin_web_session_id", None)
+    if web_session_id:
+        web_session = db.query(AdminWebSession).filter_by(
+            user_id=user.id,
+            session_hash=hashlib.sha256(web_session_id.encode("utf-8")).hexdigest(),
+            revoked_at=None,
+        ).first()
+        if web_session:
+            web_session.revoked_at = datetime.now(timezone.utc)
     write_audit(db, user, "auth.logout", "user", user.id, {})
     db.commit()
     background_tasks.add_task(disconnect_user_sockets, user.organization_id, user.id)
     secure = os.getenv("ENVIRONMENT", "development").lower() == "production"
-    response.delete_cookie("cmrg_session", path="/", secure=secure, httponly=True, samesite="lax")
-    response.delete_cookie("cmrg_csrf", path="/", secure=secure, httponly=False, samesite="lax")
+    same_site = "strict" if user.role in {"org_admin", "platform_admin", "super_admin"} else "lax"
+    response.delete_cookie("cmrg_session", path="/", secure=secure, httponly=True, samesite=same_site)
+    response.delete_cookie("cmrg_csrf", path="/", secure=secure, httponly=False, samesite=same_site)
     response.status_code = 204
     return response
 
@@ -989,7 +1537,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return user_data(user, get_org(user, db))
 
 @app.patch("/api/me/password")
-def update_own_password(payload: dict, response: Response, background_tasks: BackgroundTasks,
+def update_own_password(payload: dict, response: Response, request: Request, background_tasks: BackgroundTasks,
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     current = str(payload.get("current_password", "")); new = str(payload.get("new_password", ""))
     if len(current.encode("utf-8")) > 72: raise HTTPException(400, "Current password is incorrect")
@@ -1001,9 +1549,10 @@ def update_own_password(payload: dict, response: Response, background_tasks: Bac
     write_audit(db, user, "auth.password.changed", "user", user.id, {})
     db.commit()
     background_tasks.add_task(disconnect_user_sockets, user.organization_id, user.id)
-    token = make_token(user.id, user.token_version)
-    set_session_cookies(response, token)
-    return {"changed": True, "token": token}
+    result = issue_user_session(response, request, user, get_org(user, db), db)
+    db.commit()
+    result["changed"] = True
+    return result
 
 @app.patch("/api/me/tracking")
 def update_own_tracking(payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1031,6 +1580,75 @@ def update_branding(payload: dict, user: User = Depends(require_admin), db: Sess
     write_audit(db, user, "organization.branding.updated", "organization", org.id, {"name":org.name,"primary_color":org.primary_color})
     db.commit()
     return {"name":org.name,"primary_color":org.primary_color,"logo_url":org.logo_url,"internal_cmrg":org.internal_cmrg}
+
+
+@app.get("/api/admin/security/totp")
+def totp_status(user: User = Depends(require_admin)):
+    return {"enabled": user.totp_enabled}
+
+
+@app.post("/api/admin/security/totp/setup")
+def begin_totp_setup(
+    payload: dict,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(str(payload.get("current_password", "")), user.password_hash):
+        raise HTTPException(401, "Current password is incorrect.")
+    if user.totp_enabled:
+        raise HTTPException(409, "Two-factor authentication is already enabled.")
+    secret = create_totp_secret()
+    user.totp_pending_secret_encrypted = encrypt_totp_secret(secret)
+    write_audit(db, user, "security.totp.setup_started", "user", user.id, {})
+    db.commit()
+    return {
+        "secret": secret,
+        "provisioning_uri": totp_provisioning_uri(secret, user.email),
+    }
+
+
+@app.post("/api/admin/security/totp/confirm")
+def confirm_totp_setup(
+    payload: dict,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if user.totp_enabled or not user.totp_pending_secret_encrypted:
+        raise HTTPException(409, "Start a new two-factor setup before confirming.")
+    secret = decrypt_totp_secret(user.totp_pending_secret_encrypted)
+    if not verify_totp(secret, str(payload.get("code", "")).strip()):
+        raise HTTPException(400, "The authenticator code is invalid.")
+    recovery_codes = create_recovery_codes()
+    user.totp_secret_encrypted = user.totp_pending_secret_encrypted
+    user.totp_pending_secret_encrypted = None
+    user.totp_recovery_hashes = [recovery_code_hash(code) for code in recovery_codes]
+    user.totp_enabled = True
+    write_audit(db, user, "security.totp.enabled", "user", user.id, {})
+    db.commit()
+    return {"enabled": True, "recovery_codes": recovery_codes}
+
+
+@app.post("/api/admin/security/totp/disable")
+def disable_totp(
+    payload: dict,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if not user.totp_enabled or not user.totp_secret_encrypted:
+        raise HTTPException(409, "Two-factor authentication is not enabled.")
+    if not verify_password(str(payload.get("current_password", "")), user.password_hash):
+        raise HTTPException(401, "Current password is incorrect.")
+    secret = decrypt_totp_secret(user.totp_secret_encrypted)
+    if not verify_totp(secret, str(payload.get("code", "")).strip()):
+        raise HTTPException(400, "The authenticator code is invalid.")
+    user.totp_enabled = False
+    user.totp_secret_encrypted = None
+    user.totp_pending_secret_encrypted = None
+    user.totp_recovery_hashes = None
+    write_audit(db, user, "security.totp.disabled", "user", user.id, {})
+    db.commit()
+    return {"enabled": False}
+
 
 @app.get("/api/admin/security/country-access")
 def get_country_access_policy(user: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -1360,6 +1978,9 @@ def _submission_source_metadata(answers: dict) -> dict:
         "outlet_code": _imported_answer_value(answers, "outlet_code"),
         "state": _imported_answer_value(answers, "state"),
         "region": _imported_answer_value(answers, "region"),
+        "lga": _imported_answer_value(answers, "lga"),
+        "landmark": _imported_answer_value(answers, "landmark"),
+        "household_id": _imported_answer_value(answers, "household_id"),
     }
 
 _MESSENGER_STAFF_ROLES = {
@@ -2102,17 +2723,24 @@ def create_project(payload: dict, user: User = Depends(require_project_manager),
     return _project_response(project)
 
 @app.get("/api/projects")
-def list_projects(offset: int = 0, limit: int = 50, status: str | None = None,
+def list_projects(offset: int | None = None, page: int | None = None, limit: int = 50,
+                 search: str | None = None, status: str | None = None,
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
     # Bounded pagination and organisation/status indexes keep large portfolios queryable.
-    offset = max(0, offset); limit = min(100, max(1, limit))
+    limit = min(100, max(1, limit))
+    page = max(1, page or 1)
+    offset = max(0, offset) if offset is not None else (page - 1) * limit
+    page = offset // limit + 1
     query = db.query(Project).filter(Project.organization_id == user.organization_id)
     if status: query = query.filter(Project.status == status)
+    if search and search.strip():
+        term = f"%{search.strip()[:120]}%"
+        query = query.filter(or_(Project.name.ilike(term), Project.project_code.ilike(term)))
     if user.role == "enumerator":
         project_ids = db.query(Assignment.project_id).filter_by(
             organization_id=user.organization_id,
             enumerator_id=user.id,
-        )
+        ).filter(Assignment.status.in_(("active", "paused")))
         query = query.filter(Project.id.in_(project_ids))
     elif user.role == "supervisor":
         project_ids = db.query(ProjectMembership.project_id).filter_by(
@@ -2130,6 +2758,8 @@ def list_projects(offset: int = 0, limit: int = 50, status: str | None = None,
         "total": total,
         "offset": offset,
         "limit": limit,
+        "page": page,
+        "pages": (total + limit - 1) // limit,
     }
 
 @app.patch("/api/projects/{project_id}")
@@ -2260,6 +2890,15 @@ def list_forms(
         ]
     if user.role == "supervisor":
         forms = [form for form in forms if _form_project_access(form, user, db)]
+    elif user.role == "enumerator":
+        assigned_form_ids = {
+            row[0] for row in db.query(Assignment.form_id).filter(
+            Assignment.organization_id == user.organization_id,
+            Assignment.enumerator_id == user.id,
+            Assignment.status == "active",
+            ).distinct().all()
+        }
+        forms = [form for form in forms if form.id in assigned_form_ids]
     return form_data_for_forms(forms, user, db)
 
 @app.get("/api/forms/{form_id}/versions")
@@ -3478,12 +4117,7 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
             elif len(matching_assignments) > 1:
                 raise HTTPException(422, "Multiple active assignments match this questionnaire; include assignment_id")
             else:
-                form_assignments = db.query(Assignment.id).filter_by(
-                    organization_id=user.organization_id,
-                    form_id=form.id,
-                ).first()
-                if form_assignments:
-                    raise HTTPException(403, "This questionnaire version has not been assigned to your account")
+                raise HTTPException(403, "This questionnaire version is not actively assigned to your account")
     submission_project_id = assignment.project_id if assignment else form.project_id
     answer_errors = validate_submission_answers(version.schema, data.answers)
     if answer_errors:
@@ -3652,6 +4286,7 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
             }
             raise HTTPException(403, messages[rejection_reason])
     row = Submission(organization_id=user.organization_id, form_id=form.id,
+                     project_id=submission_project_id,
                      form_version_id=version.id,
                      assignment_id=assignment.id if assignment else None,
                      enumerator_id=user.id,
@@ -4420,10 +5055,14 @@ def situation_room_dashboard(user: User = Depends(require_supervisor), db: Sessi
 def situation_room_map_data(
     project_id: int | None = None,
     hours: int = 24,
+    search: str | None = None,
     user: User = Depends(require_supervisor),
     db: Session = Depends(get_db),
 ):
     hours = min(168, max(1, hours))
+    search_term = (search or "").strip()
+    if len(search_term) > 120:
+        raise HTTPException(422, "Map search must be 120 characters or fewer")
     project_query = db.query(Project).filter_by(
         organization_id=user.organization_id,
     )
@@ -4536,6 +5175,19 @@ def situation_room_map_data(
                 Form.project_id == project.id,
             ),
         ))
+    if search_term:
+        escaped_term = (
+            search_term.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        search_pattern = f"%{escaped_term}%"
+        submission_query = submission_query.filter(or_(
+            User.full_name.ilike(search_pattern, escape="\\"),
+            Form.title.ilike(search_pattern, escape="\\"),
+            Submission.instance_id.ilike(search_pattern, escape="\\"),
+            cast(Submission.answers, String).ilike(search_pattern, escape="\\"),
+        ))
     interviews = []
     for submission, form, person, assignment in submission_query.order_by(
         Submission.submitted_at.desc(),
@@ -4583,6 +5235,99 @@ def situation_room_map_data(
         "interviews": interviews,
         "boundaries": boundaries,
     }
+
+
+@app.get("/api/submissions/{submission_id}/location")
+async def submission_location_details(
+    submission_id: int,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    submission_query = scope_submission_query(
+        db.query(Submission).filter_by(organization_id=user.organization_id),
+        user,
+        db,
+    )
+    submission = submission_query.filter_by(id=submission_id).first()
+    if not submission:
+        raise HTTPException(404, "Submission not found")
+    if submission.latitude is None or submission.longitude is None:
+        raise HTTPException(409, "This submission has no GPS coordinates")
+
+    field_metadata = _submission_source_metadata(submission.answers)
+    write_audit(
+        db,
+        user,
+        "submission.location_inspected",
+        "submission",
+        submission.id,
+        {"has_gps": True},
+    )
+    db.commit()
+    result = {
+        "submission_id": submission.id,
+        "latitude": submission.latitude,
+        "longitude": submission.longitude,
+        "accuracy": submission.gps_accuracy,
+        "landmark": field_metadata["landmark"] or None,
+        "lga": field_metadata["lga"] or None,
+        "state": field_metadata["state"] or None,
+        "geocoding_status": "field_reported" if field_metadata["landmark"] else "not_configured",
+    }
+    geocoder_url = settings.reverse_geocoder_url.strip().rstrip("/")
+    if not geocoder_url:
+        return result
+
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=5.0,
+            follow_redirects=False,
+        ) as client:
+            response = await client.get(
+                f"{geocoder_url}/reverse",
+                params={
+                    "lat": submission.latitude,
+                    "lon": submission.longitude,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "zoom": 18,
+                },
+                headers={"Accept-Language": "en", "User-Agent": "CMRG-Data-Collect/1.0"},
+            )
+        if response.status_code >= 400:
+            raise HTTPException(502, "Configured private reverse geocoder returned an error")
+        geocoded = response.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(502, "Configured private reverse geocoder is unavailable") from error
+
+    if not isinstance(geocoded, dict):
+        raise HTTPException(502, "Configured private reverse geocoder returned invalid data")
+    address = geocoded.get("address")
+    address = address if isinstance(address, dict) else {}
+    place_name = geocoded.get("name")
+    place_name = place_name.strip() if isinstance(place_name, str) else None
+    street = next((
+        address.get(key) for key in ("road", "pedestrian", "footway", "neighbourhood", "suburb")
+        if isinstance(address.get(key), str) and address[key].strip()
+    ), None)
+    town = next((
+        address.get(key) for key in ("city", "town", "village", "municipality", "county")
+        if isinstance(address.get(key), str) and address[key].strip()
+    ), None)
+    display_name = geocoded.get("display_name")
+    landmark = " · ".join(value for value in (place_name or street, town) if value)
+    if not landmark and isinstance(display_name, str):
+        landmark = display_name[:500]
+    result.update({
+        "landmark": landmark or result["landmark"],
+        "geocoded_address": display_name[:500] if isinstance(display_name, str) else None,
+        "geocoding_status": "reverse_geocoded" if landmark or display_name else "no_result",
+    })
+    return result
 
 
 def field_incident_data(incident: FieldIncident, db: Session) -> dict:
@@ -4753,9 +5498,57 @@ async def update_field_incident(
     return result
 
 
-def write_audit(db, user, action, resource_type="", resource_id="", details=None):
+def write_audit(
+    db,
+    user,
+    action,
+    resource_type="",
+    resource_id="",
+    details=None,
+    force_admin_log=False,
+):
     db.add(AuditLog(organization_id=user.organization_id, actor_id=user.id, action=action,
                     resource_type=resource_type, resource_id=str(resource_id), details=details or {}))
+    if force_admin_log or user.role in {"org_admin", "platform_admin", "super_admin"}:
+        client_ip = _audit_client_ip.get()
+        ip_hash = hmac.new(
+            settings.session_secret.encode("utf-8"),
+            client_ip.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest() if client_ip else ""
+        db.add(AdminAuditLog(
+            organization_id=user.organization_id,
+            actor_id=user.id,
+            action=action[:100],
+            resource_type=str(resource_type)[:80],
+            resource_id=str(resource_id)[:100],
+            source_ip_hash=ip_hash,
+            details=_safe_audit_details(details or {}),
+        ))
+
+
+def _safe_audit_details(value, depth=0):
+    if depth > 4:
+        return "[truncated]"
+    if isinstance(value, dict):
+        redacted = {}
+        for key, item in list(value.items())[:100]:
+            normalized_key = str(key)
+            if any(
+                marker in normalized_key.casefold()
+                for marker in ("password", "secret", "token", "authorization", "otp", "access_code")
+            ):
+                redacted[normalized_key[:100]] = "[redacted]"
+            else:
+                redacted[normalized_key[:100]] = _safe_audit_details(item, depth + 1)
+        return redacted
+    if isinstance(value, (list, tuple)):
+        return [_safe_audit_details(item, depth + 1) for item in value[:100]]
+    if isinstance(value, str):
+        return value[:2000]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:2000]
 
 @app.get("/api/virtual-watch")
 def virtual_watch(user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
@@ -4904,7 +5697,7 @@ def admin_resend_access_verification(request_id: int, request: Request,
 
 
 @app.post("/api/admin/access-requests/{request_id}/review")
-def review_access_request(request_id: int, data: AccessRequestReviewIn, request: Request,
+def review_access_request(request_id: int, data: AccessRequestReviewIn,
                           user: User = Depends(require_admin), db: Session = Depends(get_db)):
     access_request = db.query(AccessRequest).filter_by(
         id=request_id, organization_id=user.organization_id,
@@ -4912,7 +5705,7 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
     if not access_request:
         raise HTTPException(404, "Access request not found")
     if not access_request.email_verified or access_request.status not in {"pending_review", "info_requested"}:
-        raise HTTPException(409, "Only email-verified requests awaiting review can be decided.")
+        raise HTTPException(409, "Only requests awaiting administrator review can be decided.")
 
     note = data.note.strip()
     if data.action == "approve":
@@ -4921,8 +5714,8 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
         if db.query(User).filter(func.lower(User.email) == access_request.email.lower()).first():
             raise HTTPException(409, "An account with this email already exists.")
         org = db.get(Organization, access_request.organization_id)
-        if not org or not org.internal_cmrg:
-            raise HTTPException(409, "The access request is not attached to the CMRG workspace.")
+        if not org:
+            raise HTTPException(409, "The access request is not attached to an active workspace.")
         approved_user = User(
             organization_id=org.id,
             full_name=access_request.full_name,
@@ -4950,19 +5743,6 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
             "department": approved_user.department,
             "user_id": approved_user.id,
         })
-        try:
-            send_email(
-                access_request.email,
-                "Your CMRG Data Collect account is approved",
-                f"Hello {access_request.full_name},\n\n"
-                f"Your CMRG account has been approved as {approved_user.role.replace('_', ' ')} "
-                f"in {approved_user.department}.\nYou can now sign in at {settings.public_app_url or str(request.base_url).rstrip('/')}.\n",
-                category="access_approval",
-            )
-        except (smtplib.SMTPException, OSError, RuntimeError) as exc:
-            db.rollback()
-            logger.error("Account approval email failed (%s)", type(exc).__name__)
-            raise HTTPException(503, "Approval was not saved because the applicant notification could not be delivered. Retry the review.") from exc
         db.commit()
         return {"id": access_request.id, "status": access_request.status, "user_id": approved_user.id}
 
@@ -4972,21 +5752,11 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
             raise HTTPException(422, "Explain what additional information is required.")
         access_request.status = "info_requested"
         action = "request.information_requested"
-        subject = "More information is needed for your CMRG access request"
-        body = f"Hello {access_request.full_name},\n\nA CMRG administrator needs more information before reviewing your request:\n\n{note}\n\nSign in using the email and password you registered with to respond."
     else:
         access_request.status = "rejected"
         action = "request.rejected"
-        subject = "Update on your CMRG access request"
-        body = f"Hello {access_request.full_name},\n\nYour CMRG access request was not approved.\n\n{note or 'Contact a CMRG administrator if you need more information.'}"
     registration_event(db, access_request, action, user, {"note": note})
     write_audit(db, user, f"access_request.{data.action}", "access_request", access_request.id, {"note": note})
-    try:
-        send_email(access_request.email, subject, body, category="admin_notification")
-    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
-        db.rollback()
-        logger.error("Access-request decision email failed (%s)", type(exc).__name__)
-        raise HTTPException(503, "The decision was not saved because the applicant notification could not be delivered. Retry the review.") from exc
     db.commit()
     return {"id": access_request.id, "status": access_request.status}
 
@@ -5227,9 +5997,10 @@ def review_submission(submission_id: int, payload: dict, user: User = Depends(re
 @app.get("/api/admin/audit-logs")
 def audit_logs(limit: int = 200, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     limit = max(1, min(limit, 500))
-    rows = db.query(AuditLog).filter_by(organization_id=user.organization_id).order_by(AuditLog.created_at.desc()).limit(limit).all()
+    rows = db.query(AdminAuditLog).filter_by(organization_id=user.organization_id).order_by(AdminAuditLog.created_at.desc()).limit(limit).all()
     return [{"id": r.id, "actor_id": r.actor_id, "action": r.action, "resource_type": r.resource_type,
-             "resource_id": r.resource_id, "details": r.details, "created_at": r.created_at.isoformat()} for r in rows]
+             "resource_id": r.resource_id, "details": r.details, "source_ip_hash": r.source_ip_hash,
+             "created_at": r.created_at.isoformat()} for r in rows]
 
 @app.post("/api/media")
 async def upload_media(file: UploadFile = File(...), submission_id: int | None = None,
@@ -5695,13 +6466,15 @@ def download_media(media_id: int, user: User = Depends(current_user), db: Sessio
         raise HTTPException(404, "Media not found")
     path = os.path.join(settings.upload_dir, str(user.organization_id), asset.stored_name)
     if not os.path.isfile(path): raise HTTPException(404, "Media file unavailable")
-    digest = hashlib.sha256()
-    actual_size = 0
-    with open(path, "rb") as media_file:
-        for chunk in iter(lambda: media_file.read(1024 * 1024), b""):
-            actual_size += len(chunk)
-            digest.update(chunk)
-    if actual_size != asset.size_bytes or digest.hexdigest() != asset.sha256:
+    actual_size = os.path.getsize(path)
+    digest_matches = True
+    if not asset.content_type.startswith("audio/"):
+        digest = hashlib.sha256()
+        with open(path, "rb") as media_file:
+            for chunk in iter(lambda: media_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        digest_matches = digest.hexdigest() == asset.sha256
+    if actual_size != asset.size_bytes or not digest_matches:
         write_audit(db, user, "media.integrity_failed", "media", asset.id, {
             "submission_id": asset.submission_id,
             "identity_verification_id": identity_capture.id if identity_capture else None,
@@ -5716,12 +6489,13 @@ def download_media(media_id: int, user: User = Depends(current_user), db: Sessio
         "size_bytes": asset.size_bytes,
     })
     db.commit()
-    return FileResponse(
-        path,
-        media_type=asset.content_type,
-        filename=asset.original_name,
-        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    response_options = {
+        "media_type": asset.content_type,
+        "headers": {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    }
+    if not asset.content_type.startswith("audio/"):
+        response_options["filename"] = asset.original_name
+    return FileResponse(path, **response_options)
 
 @app.get("/api/submissions/{submission_id}/media")
 def list_submission_media(submission_id: int, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
@@ -5751,6 +6525,9 @@ def list_submission_media(submission_id: int, user: User = Depends(require_super
         "content_type": asset.content_type,
         "size_bytes": asset.size_bytes,
         "sha256": asset.sha256,
+        "audio_review_status": asset.audio_review_status,
+        "audio_review_note": asset.audio_review_note,
+        "audio_reviewed_at": _iso_timestamp(asset.audio_reviewed_at),
         "created_at": _iso_timestamp(asset.created_at),
         "available": os.path.isfile(os.path.join(
             settings.upload_dir, str(user.organization_id), asset.stored_name,
@@ -5762,6 +6539,74 @@ def list_submission_media(submission_id: int, user: User = Depends(require_super
     })
     db.commit()
     return media
+
+
+@app.patch("/api/media/{media_id}/review")
+def review_audio_media(
+    media_id: int,
+    payload: AudioReviewIn,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    asset = db.query(MediaAsset).filter_by(
+        id=media_id,
+        organization_id=user.organization_id,
+    ).with_for_update().first()
+    if not asset or not asset.content_type.lower().startswith("audio/"):
+        raise HTTPException(404, "Uploaded interview audio not found")
+    submission = db.query(Submission).filter_by(
+        id=asset.submission_id,
+        organization_id=user.organization_id,
+    ).first() if asset.submission_id is not None else None
+    if not submission:
+        raise HTTPException(404, "Uploaded interview audio not found")
+    if user.role == "supervisor" and not _supervisor_media_project_access(
+        user,
+        db,
+        submission=submission,
+    ):
+        raise HTTPException(404, "Uploaded interview audio not found")
+
+    note = payload.note.strip()
+    if (
+        asset.audio_review_status == payload.status
+        and asset.audio_review_note == note
+    ):
+        return {
+            "id": asset.id,
+            "audio_review_status": asset.audio_review_status,
+            "audio_review_note": asset.audio_review_note,
+            "audio_reviewed_at": _iso_timestamp(asset.audio_reviewed_at),
+        }
+
+    previous_status = asset.audio_review_status
+    asset.audio_review_status = payload.status
+    asset.audio_review_note = note
+    asset.audio_reviewed_by = user.id if payload.status != "pending" else None
+    asset.audio_reviewed_at = (
+        datetime.now(timezone.utc) if payload.status != "pending" else None
+    )
+    write_audit(
+        db,
+        user,
+        "media.audio_reviewed",
+        "media",
+        asset.id,
+        {
+            "submission_id": submission.id,
+            "previous_status": previous_status,
+            "status": asset.audio_review_status,
+        },
+        force_admin_log=True,
+    )
+    db.commit()
+    return {
+        "id": asset.id,
+        "audio_review_status": asset.audio_review_status,
+        "audio_review_note": asset.audio_review_note,
+        "audio_reviewed_at": _iso_timestamp(asset.audio_reviewed_at),
+    }
+
 
 async def odk_session(client):
     base = os.getenv("ODK_CENTRAL_URL", "").rstrip("/")
@@ -5846,14 +6691,33 @@ async def odk_push_submission(project_id: int, xml_form_id: str, request: Reques
     return {"accepted":True, "status_code":response.status_code, "response":response.text[:1000]}
 
 @app.get("/api/submissions")
-def list_submissions(status: str | None = None, offset: int = 0, limit: int = 100,
+def list_submissions(status: str | None = None, offset: int | None = None,
+                     page: int | None = None, limit: int = 50, search: str | None = None,
                      user: User = Depends(require_data_access), db: Session = Depends(get_db)):
     query = db.query(Submission).filter_by(organization_id=user.organization_id)
     query = scope_submission_query(query, user, db)
     if status: query = query.filter_by(review_status=status)
+    limit = max(1, min(limit, 200))
+    page = max(1, page or 1)
+    offset = max(0, offset) if offset is not None else (page - 1) * limit
+    if search and search.strip():
+        term = f"%{search.strip()[:120]}%"
+        matching_form_ids = db.query(Form.id).filter(
+            Form.organization_id == user.organization_id,
+            Form.title.ilike(term),
+        )
+        matching_user_ids = db.query(User.id).filter(
+            User.organization_id == user.organization_id,
+            User.full_name.ilike(term),
+        )
+        query = query.filter(or_(
+            Submission.instance_id.ilike(term),
+            Submission.form_id.in_(matching_form_ids),
+            Submission.enumerator_id.in_(matching_user_ids),
+        ))
     rows = query.order_by(Submission.submitted_at.desc(), Submission.id.desc()).offset(
-        max(0, offset),
-    ).limit(max(1, min(limit, 200))).all()
+        offset,
+    ).limit(limit).all()
     form_ids = {row.form_id for row in rows}
     version_ids = {row.form_version_id for row in rows if row.form_version_id is not None}
     user_ids = {row.enumerator_id for row in rows} | {
@@ -7183,19 +8047,19 @@ def analyze_geographic(
 
 @app.post("/api/admin/backup")
 def create_backup(user: User = Depends(require_platform_backup_access), db: Session = Depends(get_db)):
-    key_text = os.getenv("BACKUP_ENCRYPTION_KEY")
-    if not key_text:
-        raise HTTPException(503, "BACKUP_ENCRYPTION_KEY is required before creating backups")
     try:
-        encryption_key = decode_backup_key(key_text)
+        encryption_key = decode_backup_key(settings.backup_encryption_key)
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from exc
     try:
         filename, size_bytes = create_encrypted_backup(
             settings.resolved_database_url,
             settings.upload_dir,
-            os.path.abspath(os.getenv("BACKUP_DIR", "./backups")),
-            os.getenv("BACKUP_TEMP_DIR") or None,
+            os.path.abspath(os.getenv(
+                "BACKUP_DIR",
+                str(Path(settings.upload_dir).parent / "backups"),
+            )),
+            settings.backup_temp_dir,
             encryption_key,
             db,
         )
@@ -7587,3 +8451,248 @@ def export_xml(
         db, user, "xml", project_id, form_id, review_status, date_from, date_to, len(rows),
     )
     return response
+
+
+@app.get("/api/submissions/export.zip")
+def export_submission_media_zip(
+    project_id: int | None = None,
+    form_id: int | None = None,
+    review_status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user: User = Depends(require_data_access),
+    db: Session = Depends(get_db),
+):
+    import csv
+    import zipfile
+
+    rows = export_rows(
+        user, db, project_id, form_id, review_status, date_from, date_to,
+    )
+    submission_ids = {
+        int(row["submission_id"])
+        for row in rows
+        if row.get("submission_id") is not None
+    }
+    assets = db.query(MediaAsset).filter(
+        MediaAsset.organization_id == user.organization_id,
+        MediaAsset.submission_id.in_(submission_ids),
+    ).order_by(MediaAsset.submission_id, MediaAsset.id).all() if submission_ids else []
+
+    archive_file = tempfile.SpooledTemporaryFile(
+        max_size=10 * 1024 * 1024,
+        mode="w+b",
+    )
+    media_index = io.StringIO(newline="")
+    media_writer = csv.writer(media_index)
+    media_writer.writerow([
+        "submission_id",
+        "media_id",
+        "original_name",
+        "content_type",
+        "size_bytes",
+        "sha256",
+        "archive_path",
+    ])
+    organization_media_dir = (
+        Path(settings.upload_dir).resolve() / str(user.organization_id)
+    )
+
+    try:
+        with zipfile.ZipFile(
+            archive_file,
+            mode="w",
+            compression=zipfile.ZIP_STORED,
+            allowZip64=True,
+        ) as archive:
+            csv_buffer = io.StringIO()
+            export_dataframe(rows).to_csv(csv_buffer, index=False)
+            archive.writestr(
+                "submissions.csv",
+                csv_buffer.getvalue().encode("utf-8-sig"),
+                compress_type=zipfile.ZIP_DEFLATED,
+            )
+            for asset in assets:
+                stored_name = asset.stored_name
+                if (
+                    not stored_name
+                    or os.path.basename(stored_name) != stored_name
+                    or "/" in stored_name
+                    or "\\" in stored_name
+                ):
+                    raise HTTPException(409, "Stored media has an invalid filename")
+                media_path = organization_media_dir / stored_name
+                if media_path.is_symlink():
+                    raise HTTPException(409, "Stored media cannot be safely exported")
+                try:
+                    resolved_media_path = media_path.resolve(strict=True)
+                    if (
+                        organization_media_dir not in resolved_media_path.parents
+                        or not resolved_media_path.is_file()
+                    ):
+                        raise HTTPException(409, "Stored media cannot be safely exported")
+                    digest = hashlib.sha256()
+                    actual_size = 0
+                    with resolved_media_path.open("rb") as media_file:
+                        for chunk in iter(
+                            lambda: media_file.read(1024 * 1024),
+                            b"",
+                        ):
+                            digest.update(chunk)
+                            actual_size += len(chunk)
+                except FileNotFoundError as error:
+                    raise HTTPException(
+                        409,
+                        f"Stored media for submission {asset.submission_id} is unavailable",
+                    ) from error
+                if actual_size != asset.size_bytes or digest.hexdigest() != asset.sha256:
+                    raise HTTPException(
+                        409,
+                        f"Stored media for submission {asset.submission_id} failed integrity verification",
+                    )
+
+                safe_name = os.path.basename(
+                    asset.original_name.replace("\\", "/"),
+                )
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", safe_name).strip("._")
+                safe_name = safe_name[:180] or "attachment"
+                archive_path = f"media/{asset.submission_id}/{asset.id}_{safe_name}"
+                archive.write(
+                    resolved_media_path,
+                    archive_path,
+                    compress_type=zipfile.ZIP_STORED,
+                )
+                media_writer.writerow([
+                    asset.submission_id,
+                    asset.id,
+                    _spreadsheet_safe_cell(asset.original_name),
+                    _spreadsheet_safe_cell(asset.content_type),
+                    asset.size_bytes,
+                    asset.sha256,
+                    archive_path,
+                ])
+            if assets:
+                archive.writestr(
+                    "media/index.csv",
+                    media_index.getvalue().encode("utf-8-sig"),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+    except Exception:
+        archive_file.close()
+        raise
+
+    audit_submission_export(
+        db, user, "zip", project_id, form_id, review_status, date_from, date_to,
+        len(rows),
+    )
+    archive_file.seek(0)
+
+    def stream_archive():
+        try:
+            while True:
+                chunk = archive_file.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive_file.close()
+
+    return StreamingResponse(
+        stream_archive(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="field-submissions-media.zip"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+_frontend_static_dir = Path(__file__).resolve().parent / "static"
+
+
+@app.get("/install", include_in_schema=False)
+def install_page():
+    index = _frontend_static_dir / "index.html"
+    if not index.is_file():
+        raise HTTPException(503, "The mobile installer page is unavailable")
+    return FileResponse(index, media_type="text/html")
+
+
+def _latest_android_release() -> Path | None:
+    return _latest_release(".apk")
+
+
+def _latest_windows_release() -> Path | None:
+    return _latest_release(".zip")
+
+
+def _latest_release(suffix: str) -> Path | None:
+    release_dir = Path(settings.upload_dir).parent / "releases"
+    if not release_dir.is_dir():
+        return None
+    files = [
+        path for path in release_dir.glob(f"*{suffix}")
+        if path.is_file() and not path.is_symlink()
+    ]
+    return max(files, key=lambda path: path.stat().st_mtime, default=None)
+
+
+@app.get("/api/install/release")
+def install_release_info():
+    release = _latest_android_release()
+    if release is None:
+        return {"available": False}
+    return {
+        "available": True,
+        "filename": release.name,
+        "size_bytes": release.stat().st_size,
+        "download_url": "/install/latest.apk",
+    }
+
+
+@app.get("/install/latest.apk")
+def download_latest_android_release():
+    release = _latest_android_release()
+    if release is None:
+        raise HTTPException(404, "No Android release APK is available")
+    return FileResponse(
+        release,
+        media_type="application/vnd.android.package-archive",
+        filename=release.name,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.get("/api/install/windows-release")
+def windows_install_release_info():
+    release = _latest_windows_release()
+    if release is None:
+        return {"available": False}
+    return {
+        "available": True,
+        "filename": release.name,
+        "size_bytes": release.stat().st_size,
+        "download_url": "/install/windows.zip",
+    }
+
+
+@app.get("/install/windows.zip")
+def download_latest_windows_release():
+    release = _latest_windows_release()
+    if release is None:
+        raise HTTPException(404, "No Windows desktop release ZIP is available")
+    return FileResponse(
+        release,
+        media_type="application/zip",
+        filename=release.name,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+if _frontend_static_dir.is_dir():
+    app.mount(
+        "/",
+        StaticFiles(directory=str(_frontend_static_dir), html=True),
+        name="frontend",
+    )

@@ -5,6 +5,7 @@ import 'package:cmrg_data_collect/data/cmrg_api.dart';
 import 'package:cmrg_data_collect/data/interview_draft_store.dart';
 import 'package:cmrg_data_collect/data/models.dart';
 import 'package:cmrg_data_collect/data/offline_collection_store.dart';
+import 'package:cmrg_data_collect/data/offline_session_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -108,6 +109,21 @@ class MemoryOfflineCollectionStore implements OfflineCollectionStore {
       _questionnaireKey(userId, assignmentId, formId, versionId),
     );
   }
+}
+
+class MemoryOfflineSessionStore implements OfflineSessionStore {
+  MemoryOfflineSessionStore(this.user);
+
+  UserProfile? user;
+
+  @override
+  Future<UserProfile?> readLast() async => user;
+
+  @override
+  Future<void> cache(UserProfile value) async => user = value;
+
+  @override
+  Future<void> clearLast() async => user = null;
 }
 
 Map<String, dynamic> userJson() => {
@@ -716,6 +732,11 @@ void main() {
 
     await tester.tap(find.byKey(const Key('project-create')));
     await tester.pumpAndSettle();
+    final generatedCode = tester
+        .widget<TextFormField>(find.byKey(const Key('project-code')))
+        .controller!
+        .text;
+    expect(generatedCode, matches(RegExp(r'^CMRG-[A-Z]{4}-\d{4}$')));
     await tester.enterText(
       find.byKey(const Key('project-name')),
       'Community Pilot',
@@ -764,79 +785,139 @@ void main() {
       'end_date': '2026-12-20',
     });
     expect(find.text('Community Pilot'), findsOneWidget);
-    expect(find.text('Code: PILOT_8'), findsOneWidget);
+    expect(find.text('PILOT_8'), findsOneWidget);
+    expect(find.text('Situation Room project access code'), findsOneWidget);
     expect(
       find.text('Client: Coastal Foods · Coastal Research'),
       findsOneWidget,
     );
   });
 
-  testWidgets('sign in stores the server token and loads assignments', (
-    tester,
-  ) async {
-    final tokenStore = MemoryTokenStore();
-    http.Request? loginRequest;
-    final client = MockClient((request) async {
-      if (request.url.path == '/api/auth/login') {
-        loginRequest = request;
-        return http.Response(
-          jsonEncode({'token': 'server-session-token', 'user': userJson()}),
-          200,
-          headers: {'content-type': 'application/json'},
+  testWidgets(
+    'sign in stores the token without fetching assignments at startup',
+    (tester) async {
+      final tokenStore = MemoryTokenStore();
+      http.Request? loginRequest;
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/auth/login') {
+          loginRequest = request;
+          return http.Response(
+            jsonEncode({'token': 'server-session-token', 'user': userJson()}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/assignments') {
+          expect(
+            request.headers['authorization'],
+            'Bearer server-session-token',
+          );
+          return http.Response(
+            '[]',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        throw StateError(
+          'Unexpected request: ${request.method} ${request.url}',
         );
-      }
-      if (request.url.path == '/api/assignments') {
-        expect(request.headers['authorization'], 'Bearer server-session-token');
-        return http.Response(
-          '[]',
-          200,
-          headers: {'content-type': 'application/json'},
-        );
-      }
-      throw StateError('Unexpected request: ${request.method} ${request.url}');
-    });
-    final api = CmrgApi(
-      baseUri: Uri.parse('https://cmrg.example/api/'),
-      tokenStore: tokenStore,
-      client: client,
-    );
+      });
+      final api = CmrgApi(
+        baseUri: Uri.parse('https://cmrg.example/api/'),
+        tokenStore: tokenStore,
+        client: client,
+      );
 
-    await tester.pumpWidget(CmrgDataCollectApp(api: api));
-    await tester.pumpAndSettle();
-    expect(find.text('Welcome back'), findsOneWidget);
+      await tester.pumpWidget(CmrgDataCollectApp(api: api));
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome back'), findsOneWidget);
 
-    await tester.enterText(
-      find.byKey(const Key('auth-email')),
-      'field@example.org',
-    );
-    await tester.enterText(
-      find.byKey(const Key('auth-password')),
-      'FieldPassword123!',
-    );
-    await tester.ensureVisible(find.byKey(const Key('auth-submit')));
-    await tester.tap(find.byKey(const Key('auth-submit')));
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('auth-email')),
+        'field@example.org',
+      );
+      await tester.enterText(
+        find.byKey(const Key('auth-password')),
+        'FieldPassword123!',
+      );
+      await tester.ensureVisible(find.byKey(const Key('auth-submit')));
+      await tester.tap(find.byKey(const Key('auth-submit')));
+      await tester.pumpAndSettle();
 
-    expect(loginRequest, isNotNull);
-    expect(jsonDecode(loginRequest!.body)['remember_device'], isFalse);
-    expect(tokenStore.token, 'server-session-token');
-    expect(
-      find.text('No assignments are available for this account yet.'),
-      findsOneWidget,
-    );
-  });
+      expect(loginRequest, isNotNull);
+      expect(jsonDecode(loginRequest!.body)['remember_device'], isFalse);
+      expect(tokenStore.token, 'server-session-token');
+      expect(
+        find.text(
+          'No assigned forms are saved on this device yet. Tap Refresh assignments when online to load your work.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Refresh assignments'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No assignments are available for this account yet.'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
-    'access request submits a requested role without creating an account',
+    'restores a previously verified profile when the server is unreachable',
     (tester) async {
+      useTallViewport(tester);
+      const cachedUser = UserProfile(
+        id: 42,
+        name: 'Research Manager',
+        email: 'manager@example.org',
+        role: 'org_admin',
+        department: 'Research and Project Management',
+        organizationName: 'CMRG',
+        organizationId: 7,
+      );
+      final api = CmrgApi(
+        baseUri: Uri.parse('https://cmrg.example/api/'),
+        tokenStore: MemoryTokenStore('saved-session-token'),
+        client: MockClient(
+          (request) async =>
+              throw http.ClientException('Network unavailable', request.url),
+        ),
+      );
+
+      await tester.pumpWidget(
+        CmrgDataCollectApp(
+          api: api,
+          offlineSessionStore: MemoryOfflineSessionStore(cachedUser),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Field assignments'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Offline mode: using the last saved session and assigned work.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'enumerator registration waits for admin approval without email verification',
+    (tester) async {
+      useTallViewport(tester);
       final tokenStore = MemoryTokenStore();
       Map<String, dynamic>? requestBody;
       final client = MockClient((request) async {
-        if (request.url.path == '/api/auth/access-requests') {
+        if (request.url.path == '/api/auth/register') {
           requestBody = jsonDecode(request.body) as Map<String, dynamic>;
           return http.Response(
-            jsonEncode({'message': 'Access request created.'}),
-            201,
+            jsonEncode({
+              'status': 'pending_review',
+              'message':
+                  'Your request is waiting for workspace administrator approval.',
+            }),
+            202,
             headers: {'content-type': 'application/json'},
           );
         }
@@ -863,6 +944,10 @@ void main() {
         'field@example.org',
       );
       await tester.enterText(
+        find.byKey(const Key('workspace-slug')),
+        'cmrg',
+      );
+      await tester.enterText(
         find.byKey(const Key('auth-password')),
         'FieldPassword123!',
       );
@@ -874,12 +959,12 @@ void main() {
       await tester.tap(find.byKey(const Key('auth-submit')));
       await tester.pumpAndSettle();
 
-      expect(requestBody?['requested_role'], 'Enumerator');
-      expect(requestBody?['department'], 'Field Operations');
-      expect(requestBody?['confirm_email'], 'field@example.org');
-      expect(requestBody?['password'], requestBody?['confirm_password']);
+      expect(requestBody?['role'], 'enumerator');
+      expect(requestBody?['organization_slug'], 'cmrg');
+      expect(requestBody?['email'], 'field@example.org');
+      expect(requestBody?['invite_code'], '');
       expect(tokenStore.token, isNull);
-      expect(find.textContaining('Access request submitted.'), findsOneWidget);
+      expect(find.textContaining('administrator approval'), findsOneWidget);
     },
   );
 
@@ -1019,6 +1104,8 @@ void main() {
         home: AssignmentsScreen(api: api, user: user, onLogout: () async {}),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Refresh assignments'));
     await tester.pumpAndSettle();
     expect(
       find.text('Visit the selected community before noon.'),
@@ -1921,6 +2008,8 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Refresh assignments'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('open-questionnaire-7')), findsOneWidget);
 

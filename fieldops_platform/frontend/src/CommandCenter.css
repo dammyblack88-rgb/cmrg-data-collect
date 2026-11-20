@@ -1437,98 +1437,46 @@
   max-height: 188px;
 }
 
-.app .situation-africa-coverage {
+.app .situation-live-coverage {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: 1fr;
+  align-content: center;
   min-height: 190px;
-  gap: 8px;
+  gap: 15px;
 }
 
-.app .situation-africa-globe {
-  position: relative;
-  width: 145px;
-  height: 145px;
-  border: 1px solid #cbd5df;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 38% 32%, #f5dfe1 0 4%, transparent 5%),
-    radial-gradient(circle at 48% 48%, #d64a5c 0 13%, #a91629 14% 31%, #c9d2dc 32% 33%, #7b1826 34% 48%, #eef2f5 49% 51%, #a91629 52% 66%, #edf1f5 67% 69%, #bd2639 70%);
-  box-shadow: inset -14px -10px 24px #3d0a1290, 0 12px 26px #6d101933;
-  overflow: hidden;
-}
-
-.app .situation-africa-ring {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  border: 1px solid #fff;
-  border-radius: 50%;
-  opacity: 0.5;
-  transform: translate(-50%, -50%);
-}
-
-.app .situation-africa-ring.ring-a {
-  width: 94px;
-  height: 94px;
-}
-
-.app .situation-africa-ring.ring-b {
-  width: 44px;
-  height: 44px;
-}
-
-.app .situation-africa-origin {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  background: #fff;
-  border: 2px solid #ff6577;
-  border-radius: 50%;
-  box-shadow: 0 0 9px #fff;
-  animation: situation-origin-pulse 1.8s ease-in-out infinite;
-}
-
-.app .situation-africa-origin.origin-a {
-  left: 36%;
-  top: 36%;
-}
-
-.app .situation-africa-origin.origin-b {
-  left: 56%;
-  top: 57%;
-  animation-delay: -0.6s;
-}
-
-.app .situation-africa-origin.origin-c {
-  left: 67%;
-  top: 28%;
-  animation-delay: -1.2s;
+.app .situation-coverage-note {
+  margin: 0;
+  color: #697586;
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 .app .situation-coverage-stats {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
 .app .situation-coverage-stats div {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 7px;
+  align-content: start;
+  gap: 5px;
+  padding: 10px 8px;
   border-bottom: 1px solid #e5e9ef;
+  border-radius: 8px;
+  background: #f7f8fa;
 }
 
 .app .situation-coverage-stats strong {
-  color: #b51b30;
+  color: #f04e45;
   font-size: 16px;
 }
 
 .app .situation-coverage-stats span {
   color: #6d7989;
-  font-size: 8px;
-  line-height: 1.25;
+  font-size: 9px;
+  line-height: 1.35;
 }
 
 .app .situation-review-chart {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'cmrg_api.dart';
 import 'offline_media_outbox.dart';
 import 'submission_outbox.dart';
+import 'submitted_interview_archive.dart';
 
 class SubmissionSyncResult {
   const SubmissionSyncResult({
@@ -25,11 +26,13 @@ class SubmissionSyncService {
     required this.store,
     required this.api,
     this.mediaOutbox,
+    this.archiveStore,
   });
 
   final SubmissionOutboxStore store;
   final CmrgApi api;
   final OfflineMediaOutboxStore? mediaOutbox;
+  final SubmittedInterviewArchiveStore? archiveStore;
   final Map<int, Future<SubmissionSyncResult>> _synchronizations = {};
 
   Future<SubmissionSyncResult> synchronize(int userId) {
@@ -119,7 +122,42 @@ class SubmissionSyncService {
           gpsAccuracy: submission.gpsAccuracy,
           gpsCapturedAt: submission.gpsCapturedAt,
         );
-        acceptedReceipts[submission.instanceId] = receipt['id'] as int;
+        final serverSubmissionId = receipt['id'] as int;
+        final archive = archiveStore;
+        if (archive != null) {
+          final localMediaKeys = <String>{};
+          _collectLocalMediaKeys(submission.answers, localMediaKeys);
+          var mediaRecords = const <QueuedOfflineMedia>[];
+          if (localMediaKeys.isNotEmpty) {
+            final outbox = mediaOutbox;
+            if (outbox == null) {
+              throw const ApiException(
+                'Secure media storage is unavailable for the accepted submission archive.',
+                statusCode: 422,
+              );
+            }
+            mediaRecords = await outbox.forSubmission(
+              userId: submission.userId,
+              instanceId: submission.instanceId,
+            );
+          }
+          final mediaByKey = {
+            for (final media in mediaRecords) media.mediaKey: media,
+          };
+          if (localMediaKeys.any((key) => !mediaByKey.containsKey(key))) {
+            throw const ApiException(
+              'The accepted submission is missing local media required for its encrypted archive.',
+              statusCode: 409,
+            );
+          }
+          await archive.recordAccepted(
+            submission,
+            serverSubmissionId: serverSubmissionId,
+            answers: answers,
+            media: [for (final key in localMediaKeys) mediaByKey[key]!],
+          );
+        }
+        acceptedReceipts[submission.instanceId] = serverSubmissionId;
         await store.complete(submission);
       } on ApiException catch (error) {
         final statusCode = error.statusCode;

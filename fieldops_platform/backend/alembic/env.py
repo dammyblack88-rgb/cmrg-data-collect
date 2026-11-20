@@ -8,8 +8,13 @@ from app import models  # noqa: F401 - register all model metadata
 config = context.config
 if config.config_file_name: fileConfig(config.config_file_name)
 target_metadata = Base.metadata
-migration_database_url = os.getenv("MIGRATION_DATABASE_URL") or settings.resolved_database_url
-if os.getenv("ENVIRONMENT", "development").lower() == "production":
+production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+migration_database_url = (
+    settings.resolved_database_url
+    if production
+    else os.getenv("MIGRATION_DATABASE_URL") or settings.resolved_database_url
+)
+if production:
     validate_production_database(
         migration_database_url,
         require_tls=settings.database_require_tls,

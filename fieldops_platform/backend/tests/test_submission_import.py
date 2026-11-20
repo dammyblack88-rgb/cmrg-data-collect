@@ -376,6 +376,32 @@ class SubmissionImportTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         transcribe.assert_not_called()
 
+    def test_promotional_video_supports_ranges_and_is_not_cacheable(self):
+        media_dir = _temp_path / "promo-videos"
+        media_dir.mkdir(exist_ok=True)
+        (media_dir / main.PROMOTIONAL_VIDEO_FILES["welcome"]).write_bytes(b"0123456789")
+
+        with patch.object(main.settings, "promotional_media_dir", str(media_dir)):
+            response = self.client.get(
+                "/api/promotional-videos/welcome",
+                headers={"Range": "bytes=2-5"},
+            )
+
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(response.content, b"2345")
+        self.assertEqual(response.headers["content-range"], "bytes 2-5/10")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_unknown_promotional_video_is_not_served(self):
+        response = self.client.get("/api/promotional-videos/not-a-known-clip")
+        self.assertEqual(response.status_code, 404)
+
+    def test_promotional_video_requires_media_directory_configuration(self):
+        with patch.object(main.settings, "promotional_media_dir", None):
+            response = self.client.get("/api/promotional-videos/welcome")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("not configured", response.json()["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

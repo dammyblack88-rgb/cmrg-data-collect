@@ -410,6 +410,11 @@ class IdentityVerificationReviewIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class AudioReviewIn(BaseModel):
+    status: Literal["verified", "issue", "pending"]
+    note: str = Field(default="", max_length=1000)
+
+
 class LocationHistorySyncIn(BaseModel):
     points: list[LocationHistoryPointIn] = Field(min_length=1, max_length=100)
 
