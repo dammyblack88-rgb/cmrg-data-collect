@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Boolean, DateTime, Float, ForeignKey, JSON, UniqueConstraint, Index, CheckConstraint, text
+from sqlalchemy import String, Integer, Boolean, DateTime, Float, ForeignKey, JSON, Text, UniqueConstraint, Index, CheckConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
@@ -258,6 +258,26 @@ class MediaAsset(Base):
     content_type: Mapped[str] = mapped_column(String(120))
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+class MediaTranscript(Base):
+    __tablename__ = "media_transcripts"
+    __table_args__ = (
+        Index("ix_media_transcripts_asset_created", "media_asset_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    media_asset_id: Mapped[int] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="CASCADE"), index=True,
+    )
+    generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    model_name: Mapped[str] = mapped_column(String(80))
+    transcript_text: Mapped[str] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    language_probability: Mapped[float | None] = mapped_column(Float, nullable=True)
+    confidence_score: Mapped[float] = mapped_column(Float)
+    no_speech_probability: Mapped[float] = mapped_column(Float)
+    quality_status: Mapped[str] = mapped_column(String(24))
+    quality_warning: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 class IdentityVerification(Base):

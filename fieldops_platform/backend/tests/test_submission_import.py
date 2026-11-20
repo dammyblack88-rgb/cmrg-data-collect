@@ -1,10 +1,13 @@
 import os
+import hashlib
 import sys
 import tempfile
 import unittest
 import uuid
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 _temp_dir = tempfile.TemporaryDirectory(prefix="cmrg-import-tests-")
 _temp_path = Path(_temp_dir.name)
@@ -15,12 +18,13 @@ os.environ["OWNER_EMAIL"] = "owner@example.test"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from app import main
 from app.db import SessionLocal, engine
 from app.import_service import parse_import_file, prepare_import_rows
-from app.models import AuditLog, Form, FormVersion, Organization, Project, Submission, User
+from app.models import AuditLog, Form, FormVersion, MediaAsset, MediaTranscript, Organization, Project, Submission, User
+from app.transcription_service import ModelUnavailableError
 
 
 class SubmissionImportTests(unittest.TestCase):
@@ -89,6 +93,50 @@ class SubmissionImportTests(unittest.TestCase):
     def _current_user(self):
         with SessionLocal() as db:
             return db.get(User, self.active_user_id)
+
+    def _create_audio_submission(self):
+        media_bytes = b"test audio data"
+        stored_name = f"{uuid.uuid4().hex}.wav"
+        with SessionLocal() as db:
+            form = Form(
+                organization_id=self.organization_id,
+                title="Audio review form",
+                schema={"schema_version": 1, "fields": [], "groups": []},
+                project_id=self.project_id,
+                active=True,
+            )
+            db.add(form)
+            db.flush()
+            submission = Submission(
+                organization_id=self.organization_id,
+                form_id=form.id,
+                enumerator_id=self.enumerator_id,
+                instance_id=f"audio-test-{uuid.uuid4().hex}",
+                answers={"open_response": "respondent shared views"},
+                duration_seconds=180,
+                submitted_at=datetime.now(timezone.utc),
+            )
+            db.add(submission)
+            db.flush()
+            media = MediaAsset(
+                organization_id=self.organization_id,
+                submission_id=submission.id,
+                uploader_id=self.enumerator_id,
+                original_name="interview.wav",
+                stored_name=stored_name,
+                content_type="audio/wav",
+                size_bytes=len(media_bytes),
+                sha256=hashlib.sha256(media_bytes).hexdigest(),
+            )
+            db.add(media)
+            db.commit()
+            submission_id = submission.id
+            media_id = media.id
+
+        media_path = Path(main.settings.upload_dir) / str(self.organization_id) / stored_name
+        media_path.parent.mkdir(parents=True, exist_ok=True)
+        media_path.write_bytes(media_bytes)
+        return submission_id, media_id
 
     def test_import_repairs_validated_blank_cells_and_flags_source_quality(self):
         content = (
@@ -244,6 +292,89 @@ class SubmissionImportTests(unittest.TestCase):
             files={"file": ("empty.csv", b"State\nLAGOS\n", "text/csv")},
         )
         self.assertEqual(response.status_code, 403, response.text)
+
+    def test_local_transcription_is_persisted_exported_and_summarized(self):
+        submission_id, media_id = self._create_audio_submission()
+        transcript = {
+            "transcript_text": "market supply market",
+            "model_name": "faster-whisper-tiny",
+            "language": "en",
+            "language_probability": 0.96,
+            "confidence_score": 0.87,
+            "no_speech_probability": 0.04,
+            "quality_status": "review",
+            "quality_warning": "Audio needs review.",
+        }
+        with patch.object(main, "transcribe_audio_file", return_value=transcript):
+            response = self.client.post(f"/api/media/{media_id}/transcribe")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["text"], "market supply market")
+
+        media_response = self.client.get(f"/api/submissions/{submission_id}/media")
+        self.assertEqual(media_response.status_code, 200, media_response.text)
+        self.assertEqual(
+            media_response.json()[0]["transcript"]["model_name"],
+            "faster-whisper-tiny",
+        )
+
+        csv_response = self.client.get(
+            "/api/submissions/export.csv",
+            params={"project_id": self.project_id},
+        )
+        self.assertEqual(csv_response.status_code, 200, csv_response.text)
+        self.assertIn("market supply market", csv_response.text)
+        xlsx_response = self.client.get(
+            "/api/submissions/export.xlsx",
+            params={"project_id": self.project_id},
+        )
+        self.assertEqual(xlsx_response.status_code, 200, xlsx_response.text)
+        workbook = load_workbook(BytesIO(xlsx_response.content), read_only=True)
+        worksheet = workbook["Submissions"]
+        headers = [cell.value for cell in next(worksheet.iter_rows(max_row=1))]
+        self.assertIn("audio_transcript", headers)
+        transcript_column = headers.index("audio_transcript")
+        exported = next(worksheet.iter_rows(min_row=2, values_only=True))
+        self.assertIn("market supply market", exported[transcript_column])
+        workbook.close()
+
+        summary = self.client.get(
+            "/api/analysis/executive-summary",
+            params={"project_id": self.project_id},
+        )
+        self.assertEqual(summary.status_code, 200, summary.text)
+        self.assertEqual(summary.json()["audio_transcript_count"], 1)
+        self.assertEqual(summary.json()["audio_transcript_review_count"], 1)
+        self.assertIn(
+            {"keyword": "market", "count": 2},
+            summary.json()["audio_transcript_keywords"],
+        )
+        with SessionLocal() as db:
+            self.assertEqual(
+                db.query(MediaTranscript).filter_by(media_asset_id=media_id).count(),
+                1,
+            )
+
+    def test_missing_local_model_returns_clear_fallback_without_persisting(self):
+        _, media_id = self._create_audio_submission()
+        with patch.object(
+            main,
+            "transcribe_audio_file",
+            side_effect=ModelUnavailableError("Download local faster-whisper weights first."),
+        ):
+            response = self.client.post(f"/api/media/{media_id}/transcribe")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Download local faster-whisper weights first.", response.json()["detail"])
+        with SessionLocal() as db:
+            self.assertEqual(
+                db.query(MediaTranscript).filter_by(media_asset_id=media_id).count(),
+                0,
+            )
+
+        self.active_user_id = self.enumerator_id
+        with patch.object(main, "transcribe_audio_file") as transcribe:
+            response = self.client.post(f"/api/media/{media_id}/transcribe")
+        self.assertEqual(response.status_code, 403)
+        transcribe.assert_not_called()
 
 
 if __name__ == "__main__":

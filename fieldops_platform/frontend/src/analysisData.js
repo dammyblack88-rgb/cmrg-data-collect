@@ -144,6 +144,13 @@ export function buildAnalysisReport(kind, result, context = {}) {
         ['Review', 'Approved percent', `${countValue(result.approved_percent)}%`],
         ['Duration', 'Average interview seconds', result.average_duration_seconds ?? '—'],
         ['Audio evidence', 'Attached audio files', countValue(result.audio_attachment_count)],
+        ['Audio transcript', 'Locally transcribed audio files', countValue(result.audio_transcript_count)],
+        ['Audio transcript QC', 'Transcripts needing review', countValue(result.audio_transcript_review_count)],
+        ...((result.audio_transcript_keywords || []).map(item => [
+          'Audio transcript keyword',
+          item.keyword,
+          countValue(item.count),
+        ])),
         ['Audio QC', 'Correction notes mentioning audio/recording', countValue(result.audio_qc_alert_count)],
         ['Quality alert', 'Short interviews', countValue(result.short_interview_count)],
         ['Quality alert', 'Repeated answer patterns', countValue(result.duplicate_pattern_count)],

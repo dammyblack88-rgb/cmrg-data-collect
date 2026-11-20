@@ -156,4 +156,56 @@
   > 20-NOV-2026 04:34:39,19-NOV-2026 11:35:43,20-NOV-2026 04:32:26,ra11oc26,191,https://surveycto.com Peter,08034325405,Abia - East Central,East Central,ABIA,R-AB098,Chigozie Ogbonna,"Opposite Mgbarakuma community school UBAKALA,, UBAKALA JUNCTION, UMUAHIA, ABIA STATE",5.4737402,7.4327604,182.2,44.9,Mr OGBONNA CHIGOZIE,07013977165,uuid:9bc158f4-a84b-4d83-bb2e-b1f3c47cfb28
   > 20-NOV-2026 09:59:12,19-NOV-2026 16:15:13,20-NOV-2026 09:56:00,ra11oc26,357,https://surveycto.com - Lagos,Lagos,LAGOS,R-LG148,Hamfareed Resources,"Magboro road, off Lagos Ibadan Exp. Way, Sawmill B/stop, Magboro, Ogun State",6.7190623,3.4023109,43.1,4.8,Tayo Sikiru,08136438287,uuid:57ec36b2-fe73-4122-800e-3be60890b83f
   > 20-NOV-2026 10:34:08,19-NOV-2026 11:46:27,19-NOV-2026 12:00:56,ra26fe,848,https://surveycto.com chinyere,08060752190,Imo - East Central,East Central,IMO,R-IM060,Fabian And Son,"Junction, Awo, Awo mmama",5.4278898237729925,7.0954000577330589,107,1.7,Fabian and sons,08034488708,uuid:c5b4ff94-be66-4d36-9387-f000ded2a7ab
-  > <attachment mimeType="text/x-vscode-simple-attachment" name="Browser Pages">No browser pages are currently shared with you. 3 pages are open but not shared. Use the 'open_browser_page' tool to open a new page or to help the user share an existing page.</attachment>"
+  > <attachment mimeType="text/x-vscode-simple-attachment" name="Browser Pages">No browser pages are currently shared with you. 3 pages are open but not shared. Use the 'open_browser_page' tool to open a new page or to help the user share an existing page.</attachment>
+
+  ## Built-in local audio transcription
+
+  - [x] Resume instruction received: "proceed from when you stopped"
+  - [x] Preserve and implement the user's request:
+    > "Let's also add **Built-In Open-Source Audio-to-Text Transcription (Zero Paid APIs)** to `WORK_QUEUE.md` and implement it cleanly in our Python backend and React dashboard:
+    >
+    > 1. **Zero-Cost Local Transcription Engine (`faster-whisper`):**
+    > - Integrate lightweight open-source **`faster-whisper`** (`tiny` or `base` CPU-optimized model, with graceful fallback if the model weights aren't downloaded yet) in our FastAPI backend so uploaded interview audio files can be transcribed **100% locally for $0** without paid external API keys.
+    > - Store the generated transcript text (and confidence/quality score) in our database linked to the submission's media record.
+    > 2. **Situation Room & Submission Audio Review UI:**
+    > - Right alongside our built-in **Audio Evidence Player**, display the **Auto-Generated Text Transcript** with a **"Transcribe Audio"** / **"Re-Transcribe"** button and a **"Copy Transcript"** button.
+    > - If the transcript detects silent/unintelligible audio, highlight a subtle QC warning next to our 1-click **'Flag & Request Redo'** messenger button.
+    > 3. **Include Transcripts in Exports & Local AI Analyst:**
+    > - Include interview transcripts in CSV/Excel exports and allow our **Local AI Data Analyst** to summarize recurring themes/keywords from transcribed open-ended audio responses.
+    > 4. **Verify & Update `WORK_QUEUE.md`:**
+    > - Test transcription on a sample audio file, run backend/frontend tests and `npm run build`, and mark the item `[x]` in `WORK_QUEUE.md`."
+    - [x] Inspected the existing MediaAsset/API, supervisor-only media review, CSV/XLSX export rows, Situation Room attachment review and deterministic executive summary flows.
+    - [x] Added local CPU transcription with explicit model-unavailable handling and persisted transcript/confidence/quality to the related media record.
+    - [x] Added transcript and transcription controls to review UI, silent/unintelligible QC warnings, CSV/XLSX transcript columns, and local theme/keyword summaries.
+    - [x] Verified a generated spoken WAV with the cached local tiny model; the supplied cement demo audio references are placeholders, not playable samples.
+    - [x] Focused transcription/migration tests passed (10 passed); complete backend suite passed (170 passed, 49 subtests); frontend tests passed (62 passed); production build succeeded. The build retains the existing >500 kB chunk advisory."
+
+## New user requests
+
+- [x] Preserve and implement the user's chatbot request:
+  > we need a chatbot assistant like surveycto
+- [x] Preserve the user's offline-readiness request verbatim in this queue:
+  > "We have **unlimited high-speed Starlink internet** here in the office right now. Once you finish your current `WORK_QUEUE.md` items, please pre-install and cache **all local dependencies, models, and offline map assets** so our entire platform runs 100% locally and offline with zero missing tools or runtime downloads later:
+  >
+  > 1. **Pre-Install All Python, Node & Flutter Dependencies:**
+  >
+  > - Install `faster-whisper` (and download/cache the open-source **`base` or `tiny` CPU speech-to-text model weights** locally right now so offline audio transcription works immediately without waiting during a demo).
+  > - Install `scipy` (if needed for any extra statistical checks) and verify all `requirements.txt`, `package.json`, and Flutter `pubspec.yaml` dependencies are completely downloaded and cached locally.
+  >
+  > 2. **Pre-Cache Offline Nigeria Map Tiles (MapLibre):**
+  > - Configure and pre-download/bundle offline vector/raster map tiles covering **Nigeria (Lagos & key state capitals)** for our **Flutter MapLibre offline map** so enumerators can view detailed street/state maps in the mobile app even when mobile data is completely turned off.
+  >
+  > 3. **Import Our 20-Row Cement Audit Sample + Frontend CSV Uploader:**
+  > - Ensure the **20-row cement audit dataset** across 10 Nigerian states (with GPS inaccuracy, duplicate Imo coordinates, and missing Bauchi audio flags) is loaded into our demo project AND save `C:\Users\acer\Desktop\CMRG_Cement_Audit_Sample.csv` so I can also test uploading it via the frontend CSV/Excel uploader.
+  >
+  > 4. **Final Build, All Tests & Updated APK:**
+  > - Run all backend, frontend, and Flutter tests plus `npm run build`, restart our local server (`http://127.0.0.1:5173` / API `http://192.168.1.216:8000`), rebuild **`C:\Users\acer\Desktop\CMRG_Self_Test.apk`** with the offline map and messenger updates included, and mark all items `[x]` in `WORK_QUEUE.md`."
+- [x] Inspected the existing frontend, Flutter MapLibre/Field Messenger, dependency caches, map-provider policy, running app, demo database, CSV uploader and Android toolchain.
+- [x] Added the CMRG Assistant floating chat panel, suggested questions and local help topics. It does not send prompts externally or claim to be generative AI.
+- [x] Installed every pinned `backend/requirements.txt` dependency into ignored `backend/.venv`; `pip check`, app imports, and cached tiny-model loading succeeded offline. SciPy is not used by current code and was not added.
+- [x] Confirmed frontend npm dependencies are installed; Flutter `pub get --offline` succeeded; faster-whisper tiny weights load from the local cache without network.
+- [x] Confirmed the selected project already has 18 submissions and the Desktop CSV already has 18 data rows; the existing Projects/Submission CSV/XLSX importer is present.
+- [ ] Blocked: a 20-row/10-state sample cannot be produced from the supplied data. The provided file has 18 rows across 11 states, contains only one of the three cited Imo cluster records, and has placeholder audio references. Do not invent missing submissions or audio.
+- [ ] Blocked: do not bulk-download or bundle Nigeria-wide tiles from public services. `MAP_PROVIDER_POLICY.md` requires an approved licensed provider/package and notes OpenFreeMap's 3,000-tile/50 MB per-download limits; no Android device is attached to create and airplane-mode test device-local regions.
+- [x] Frontend tests passed (65); production build succeeded (existing >500 kB chunk advisory). Flutter tests passed with `flutter test --no-pub`; debug APK built and copied to `C:\Users\acer\Desktop\CMRG_Self_Test.apk` (SHA-256 matches build output). No physical Android-device test was possible.
+- [x] Started the local FastAPI server and verified HTTP 200 at `http://192.168.1.216:8000/api/health`; the frontend at `http://127.0.0.1:5173` and its `/api/health` proxy also return HTTP 200. Cement project still has 18 submissions after startup.

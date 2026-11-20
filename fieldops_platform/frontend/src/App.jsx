@@ -23,6 +23,7 @@ import ExportCenter from './ExportCenter.jsx';
 import AnalysisCenter from './AnalysisCenter.jsx';
 import ProjectOperationsPanel from './ProjectOperationsPanel.jsx';
 import OfflineKeySettings from './OfflineKeySettings.jsx';
+import HelpAssistant from './HelpAssistant.jsx';
 const API=import.meta.env.VITE_API_URL ?? '';
 const WS_API=API?API.replace(/^http/,'ws'):(window.location.protocol==='https:'?'wss://':'ws://')+window.location.host;
 const token=()=>localStorage.getItem('field_token')||sessionStorage.getItem('field_token');
@@ -554,7 +555,7 @@ export default function App(){
  {tab==='situation'&&<SituationRoom api={api} locations={locations} setLocations={setLocations} refreshKey={situationRefreshKey} canManageProjects={['org_admin','research_manager','platform_admin','super_admin'].includes(user.role)}/>}
  {tab==='watch'&&<><h2>Virtual Watch</h2><p className="muted">Authorised fieldwork supervision. Location collection can be paused by administrators.</p><button className="secondary" onClick={()=>api('/api/virtual-watch').then(setWatchData).catch(e=>setError(e.message))}>Refresh monitoring</button>{watchData?.enumerators?.map(u=><div className="form-row" key={u.user_id}><div><b>{u.name}</b><small>{u.role} · {u.tracking_status} · Last ping: {u.last_seen||'No location yet'} · Interviews: {u.submissions_count}</small>{u.recent_flags?.length>0&&<small className="error">Flags: {u.recent_flags.join(', ')}</small>}</div><span>{u.battery===null?'Battery unknown':`${u.battery}%`}</span></div>)}{watchData?.flagged_submissions?.length>0&&<div className="panel"><h3>Submissions requiring attention</h3>{watchData.flagged_submissions.map(x=><p key={x.id}>#{x.id} · {x.enumerator} · {x.flags.join(', ')}</p>)}</div>}</>}
  {tab==='settings'&&<><h2>General settings</h2><p>Workspace: {user.organization.name}</p><p>Role: {user.role}</p><p>Six-digit field access code: <b>{user.access_code}</b></p><p>Location sharing: <b>{user.tracking_enabled?'Enabled':'Paused'}</b></p><button className="secondary" onClick={()=>api('/api/me/tracking',{method:'PATCH',body:JSON.stringify({enabled:!user.tracking_enabled})}).then(x=>setUser(old=>({...old,tracking_enabled:x.tracking_enabled}))).catch(e=>setError(e.message))}>{user.tracking_enabled?'Pause my location sharing':'Enable my location sharing'}</button><OfflineKeySettings scope={accountScope}/><div className="panel"><h3>Change password</h3><label>Current password<input type="password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)}/></label><label>New password<input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></label><button className="primary" onClick={changePassword}>Update password</button></div></>}
- </main><footer>CMRG DATA COLLECT · {user.organization.name} · Offline queue: {finals.length}</footer><IntroSplash/></div>
+ </main><footer>CMRG DATA COLLECT · {user.organization.name} · Offline queue: {finals.length}</footer><HelpAssistant/><IntroSplash/></div>
 }
 function slugify(v){return String(v||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')}
 function translationLines(value){return Object.entries(value||{}).map(([language,text])=>`${language} | ${text}`).join('\n')}

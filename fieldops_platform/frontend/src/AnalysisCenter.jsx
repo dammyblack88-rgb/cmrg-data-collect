@@ -550,8 +550,18 @@ export default function AnalysisCenter({ api, setError }) {
               <p><strong>{executiveSummary.approved_percent}%</strong> approved</p>
               <p><strong>{executiveSummary.average_duration_seconds ?? '—'}</strong> average seconds</p>
               <p><strong>{executiveSummary.audio_attachment_count}</strong> audio attachments</p>
+              <p><strong>{executiveSummary.audio_transcript_count ?? 0}</strong> local audio transcripts</p>
+              <p><strong>{executiveSummary.audio_transcript_review_count ?? 0}</strong> transcripts needing audio QC</p>
               <p><strong>{executiveSummary.audio_qc_alert_count}</strong> audio-related correction notes</p>
             </div>
+            {executiveSummary.audio_transcript_keywords?.length > 0 && (
+              <p>
+                Recurring transcript keywords:{' '}
+                {executiveSummary.audio_transcript_keywords
+                  .map(item => `${item.keyword} (${item.count})`)
+                  .join(' · ')}
+              </p>
+            )}
             <ul>
               {executiveSummary.findings.map((finding, index) => (
                 <li key={`${index}-${finding}`}>{finding}</li>

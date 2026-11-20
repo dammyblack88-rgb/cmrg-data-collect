@@ -310,6 +310,13 @@ export default function SituationRoom({
   const [messengerOpen, setMessengerOpen] = useState(false);
   const [messengerTarget, setMessengerTarget] = useState(null);
   const [messengerRequestKey, setMessengerRequestKey] = useState(0);
+  const [transcriptionWarnings, setTranscriptionWarnings] = useState({});
+  const handleTranscriptQualityChange = useCallback((submissionId, needsReview) => {
+    setTranscriptionWarnings(current => ({
+      ...current,
+      [submissionId]: needsReview,
+    }));
+  }, []);
   const apiRef = useRef(api);
   const mapPanelRef = useRef(null);
   apiRef.current = api;
@@ -1040,7 +1047,12 @@ export default function SituationRoom({
                     </span>
                     {submission.quality_flags?.length > 0 && <small>{submission.quality_flags.join(', ')}</small>}
                   </td>
-                  <td><SubmissionMediaReview submissionId={submission.id} /></td>
+                  <td>
+                    <SubmissionMediaReview
+                      submissionId={submission.id}
+                      onTranscriptQualityChange={handleTranscriptQualityChange}
+                    />
+                  </td>
                   <td>
                     <button
                       className="situation-message-button"
@@ -1056,6 +1068,11 @@ export default function SituationRoom({
                     >
                       {submission.can_message_enumerator ? 'QC presets' : 'No linked field account'}
                     </button>
+                    {transcriptionWarnings[submission.id] && (
+                      <small className="transcript-qc-warning" role="status">
+                        Transcript flagged for audio QC
+                      </small>
+                    )}
                   </td>
                 </tr>
               ))}

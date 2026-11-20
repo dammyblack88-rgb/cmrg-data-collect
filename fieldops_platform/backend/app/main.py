@@ -9,10 +9,11 @@ from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from .config import settings, validate_email_settings, validate_odk_central_url, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
 from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
@@ -33,6 +34,12 @@ from .verification import check_circular_geofence, point_in_geojson_boundary, va
 from .backup_crypto import decode_backup_key
 from .backup_service import BackupError, create_encrypted_backup
 from .email_service import send_email
+from .transcription_service import (
+    AudioDecodeError,
+    AudioDurationError,
+    ModelUnavailableError,
+    transcribe_audio_file,
+)
 
 def normalize_trusted_origin(value: str) -> str | None:
     value = (value or "").strip()
@@ -5300,6 +5307,94 @@ async def upload_media(file: UploadFile = File(...), submission_id: int | None =
     return {"id": asset.id, "submission_id": asset.submission_id, "name": asset.original_name,
             "content_type": asset.content_type, "size_bytes": asset.size_bytes, "sha256": digest}
 
+def media_transcript_data(transcript: MediaTranscript | None) -> dict | None:
+    if transcript is None:
+        return None
+    return {
+        "id": transcript.id,
+        "text": transcript.transcript_text,
+        "model_name": transcript.model_name,
+        "language": transcript.language,
+        "language_probability": transcript.language_probability,
+        "confidence_score": transcript.confidence_score,
+        "no_speech_probability": transcript.no_speech_probability,
+        "quality_status": transcript.quality_status,
+        "quality_warning": transcript.quality_warning,
+        "created_at": _iso_timestamp(transcript.created_at),
+    }
+
+
+@app.post("/api/media/{media_id}/transcribe")
+async def transcribe_submission_media(
+    media_id: int,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    asset = db.query(MediaAsset).filter_by(
+        id=media_id,
+        organization_id=user.organization_id,
+    ).first()
+    if not asset or not asset.submission_id or not asset.content_type.startswith("audio/"):
+        raise HTTPException(404, "Uploaded interview audio not found")
+    submission = db.query(Submission).filter_by(
+        id=asset.submission_id,
+        organization_id=user.organization_id,
+    ).first()
+    if not submission or (
+        user.role == "supervisor"
+        and not _supervisor_media_project_access(user, db, submission=submission)
+    ):
+        raise HTTPException(404, "Uploaded interview audio not found")
+
+    stored_path = os.path.join(
+        settings.upload_dir,
+        str(user.organization_id),
+        asset.stored_name,
+    )
+    if not os.path.isfile(stored_path):
+        raise HTTPException(404, "Stored audio file is unavailable")
+    digest = hashlib.sha256()
+    actual_size = 0
+    with open(stored_path, "rb") as media_file:
+        for chunk in iter(lambda: media_file.read(1024 * 1024), b""):
+            actual_size += len(chunk)
+            digest.update(chunk)
+    if actual_size != asset.size_bytes or digest.hexdigest() != asset.sha256:
+        write_audit(db, user, "media.integrity_failed", "media", asset.id, {
+            "submission_id": submission.id,
+            "actual_size_bytes": actual_size,
+        })
+        db.commit()
+        raise HTTPException(409, "Stored media failed integrity verification")
+
+    try:
+        result = await run_in_threadpool(transcribe_audio_file, stored_path)
+    except ModelUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except AudioDecodeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except AudioDurationError as exc:
+        raise HTTPException(413, str(exc)) from exc
+
+    transcript = MediaTranscript(
+        media_asset_id=asset.id,
+        generated_by=user.id,
+        **result,
+    )
+    db.add(transcript)
+    db.flush()
+    write_audit(db, user, "media.transcribed", "media", asset.id, {
+        "submission_id": submission.id,
+        "transcript_id": transcript.id,
+        "model_name": transcript.model_name,
+        "quality_status": transcript.quality_status,
+        "confidence_score": transcript.confidence_score,
+    })
+    db.commit()
+    db.refresh(transcript)
+    return media_transcript_data(transcript)
+
+
 def identity_verification_data(row: IdentityVerification, db: Session) -> dict:
     asset = db.get(MediaAsset, row.media_asset_id)
     enumerator = db.get(User, row.enumerator_id)
@@ -5644,6 +5739,12 @@ def list_submission_media(submission_id: int, user: User = Depends(require_super
     assets = db.query(MediaAsset).filter_by(
         submission_id=submission.id, organization_id=user.organization_id,
     ).order_by(MediaAsset.id.asc()).all()
+    latest_transcripts = {}
+    if assets:
+        for transcript in db.query(MediaTranscript).filter(
+            MediaTranscript.media_asset_id.in_([asset.id for asset in assets]),
+        ).order_by(MediaTranscript.id.desc()).all():
+            latest_transcripts.setdefault(transcript.media_asset_id, transcript)
     media = [{
         "id": asset.id,
         "name": asset.original_name,
@@ -5654,6 +5755,7 @@ def list_submission_media(submission_id: int, user: User = Depends(require_super
         "available": os.path.isfile(os.path.join(
             settings.upload_dir, str(user.organization_id), asset.stored_name,
         )),
+        "transcript": media_transcript_data(latest_transcripts.get(asset.id)),
     } for asset in assets]
     write_audit(db, user, "submission.media_listed", "submission", submission.id, {
         "media_count": len(media),
@@ -5879,6 +5981,12 @@ def export_rows(
 
     records = []
     submissions = query.order_by(Submission.submitted_at.asc(), Submission.id.asc()).all()
+    submission_ids = {row.id for row in submissions}
+    transcript_map = latest_audio_transcripts(
+        db,
+        user.organization_id,
+        submission_ids,
+    )
     form_ids = {row.form_id for row in submissions}
     version_ids = {row.form_version_id for row in submissions if row.form_version_id is not None}
     assignment_ids = {row.assignment_id for row in submissions if row.assignment_id is not None}
@@ -5900,6 +6008,7 @@ def export_rows(
         form = forms_by_id.get(s.form_id)
         version = versions_by_id.get(s.form_version_id)
         enumerator = users_by_id.get(s.enumerator_id)
+        audio_transcripts = transcript_map.get(s.id, [])
         item = {
             key: value for key, value in (s.answers or {}).items()
         }
@@ -5928,9 +6037,46 @@ def export_rows(
             "active_duration_seconds": s.active_duration_seconds,
             "pause_count": s.pause_count,
             "timing_events": s.timing_events or [],
-            "quality_flags": ", ".join(s.quality_flags or [])})
+            "quality_flags": ", ".join(s.quality_flags or []),
+            "audio_transcript": "\n".join(
+                f"[{name}] {transcript.transcript_text}"
+                for name, transcript in audio_transcripts
+            ),
+            "audio_transcription_quality": "; ".join(
+                f"{name}: {transcript.quality_status}"
+                for name, transcript in audio_transcripts
+            ),
+            "audio_transcription_confidence": "; ".join(
+                f"{name}: {transcript.confidence_score:.0%}"
+                for name, transcript in audio_transcripts
+            )})
         records.append(item)
     return records
+
+
+def latest_audio_transcripts(db, organization_id: int, submission_ids: set[int]) -> dict:
+    if not submission_ids:
+        return {}
+    rows = db.query(
+        MediaAsset.id,
+        MediaAsset.submission_id,
+        MediaAsset.original_name,
+        MediaTranscript,
+    ).join(
+        MediaTranscript,
+        MediaTranscript.media_asset_id == MediaAsset.id,
+    ).filter(
+        MediaAsset.organization_id == organization_id,
+        MediaAsset.submission_id.in_(submission_ids),
+        func.lower(MediaAsset.content_type).like("audio/%"),
+    ).order_by(MediaTranscript.id.desc()).all()
+    latest = {}
+    for media_id, submission_id, name, transcript in rows:
+        latest.setdefault(media_id, (submission_id, name, transcript))
+    result = {}
+    for submission_id, name, transcript in latest.values():
+        result.setdefault(submission_id, []).append((name, transcript))
+    return result
 
 
 def export_dataframe(rows):
@@ -5951,7 +6097,8 @@ def export_dataframe(rows):
         "duration_seconds", "device_started_at", "device_finished_at",
         "device_submitted_at", "elapsed_duration_seconds",
         "active_duration_seconds", "pause_count", "timing_events",
-        "quality_flags",
+        "quality_flags", "audio_transcript", "audio_transcription_quality",
+        "audio_transcription_confidence",
     ]
     return pd.DataFrame(safe_rows, columns=columns)
 
@@ -6069,6 +6216,7 @@ def analyze_executive_summary(
     audio_fields_seen = set()
     audio_fields_populated = set()
     submission_count = 0
+    submission_ids = set()
     now = datetime.now(timezone.utc)
     start_day = now.date() - timedelta(days=13)
     daily_counts = {
@@ -6080,6 +6228,7 @@ def analyze_executive_summary(
 
     for submission in query.order_by(Submission.id.asc()).yield_per(500):
         submission_count += 1
+        submission_ids.add(submission.id)
         enumerator_ids.add(submission.enumerator_id)
         status = submission.review_status or "pending"
         review_counts[status] = review_counts.get(status, 0) + 1
@@ -6154,6 +6303,48 @@ def analyze_executive_summary(
         MediaAsset.organization_id == user.organization_id,
         func.lower(MediaAsset.content_type).like("audio/%"),
     ).scalar() or 0
+    transcript_map = latest_audio_transcripts(
+        db,
+        user.organization_id,
+        submission_ids,
+    )
+    transcript_count = sum(len(items) for items in transcript_map.values())
+    transcript_review_count = sum(
+        transcript.quality_status == "review"
+        for items in transcript_map.values()
+        for _, transcript in items
+    )
+    stop_words = {
+        "about", "after", "again", "also", "and", "are", "because", "been",
+        "before", "being", "but", "can", "could", "did", "does", "during",
+        "each", "for", "from", "had", "has", "have", "her", "here", "him",
+        "his", "into", "its", "just", "like", "more", "most", "not", "our",
+        "out", "over", "said", "she", "should", "some", "such", "than",
+        "that", "the", "their", "them", "then", "there", "these", "they",
+        "this", "those", "through", "under", "very", "was", "were", "what",
+        "when", "where", "which", "while", "who", "will", "with", "would",
+        "you", "your",
+    }
+    transcript_keyword_counts = {}
+    for items in transcript_map.values():
+        for _, transcript in items:
+            for keyword in re.findall(
+                r"[^\W\d_]{3,}",
+                transcript.transcript_text.casefold(),
+                flags=re.UNICODE,
+            ):
+                if keyword in stop_words:
+                    continue
+                transcript_keyword_counts[keyword] = (
+                    transcript_keyword_counts.get(keyword, 0) + 1
+                )
+    transcript_keywords = [
+        {"keyword": keyword, "count": count}
+        for keyword, count in sorted(
+            transcript_keyword_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:10]
+    ]
 
     approved_count = review_counts.get("approved", 0)
     approved_percent = (
@@ -6187,7 +6378,26 @@ def analyze_executive_summary(
     ]
     if outlet_summary:
         summary_text += f" Outlet mix: {', '.join(outlet_summary)}."
+    if transcript_count:
+        summary_text += f" {transcript_count} audio transcript(s) were analyzed."
+        if transcript_keywords:
+            summary_text += " Recurring transcript keywords: " + ", ".join(
+                item["keyword"] for item in transcript_keywords[:5]
+            ) + "."
     findings = []
+    if transcript_review_count:
+        findings.append(
+            f"{transcript_review_count} audio transcript(s) have low-confidence, silent, or unintelligible-audio QC warnings."
+        )
+    if transcript_keywords:
+        findings.append(
+            "Recurring audio transcript keywords: "
+            + ", ".join(
+                f'{item["keyword"]} ({item["count"]})'
+                for item in transcript_keywords[:5]
+            )
+            + "."
+        )
     if short_interview_count:
         findings.append(
             f"{short_interview_count} interview(s) have a short-duration quality flag."
@@ -6257,6 +6467,9 @@ def analyze_executive_summary(
         "approved_percent": approved_percent,
         "average_duration_seconds": average_duration,
         "audio_attachment_count": int(audio_attachment_count),
+        "audio_transcript_count": transcript_count,
+        "audio_transcript_review_count": transcript_review_count,
+        "audio_transcript_keywords": transcript_keywords,
         "audio_qc_alert_count": audio_qc_alert_count,
         "short_interview_count": short_interview_count,
         "duplicate_pattern_count": duplicate_pattern_count,
@@ -6304,7 +6517,7 @@ def analyze_executive_summary(
         "findings": findings,
         "summary_text": summary_text,
         "metrics_source": "stored project submissions, review notes, media metadata, and server-generated quality flags",
-        "analysis_method": "Deterministic local aggregates; no external AI service is used.",
+        "analysis_method": "Deterministic local aggregates and transcript keyword frequencies; no external AI service is used.",
     }
 
 @app.get("/api/analysis/frequency")

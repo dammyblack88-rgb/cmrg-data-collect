@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     gps_max_accuracy_meters: float = Field(default=100, gt=0, le=10000)
     gps_max_age_seconds: int = Field(default=300, gt=0, le=3600)
+    whisper_model: str = "tiny"
+    whisper_local_files_only: bool = True
+    whisper_cpu_threads: int = Field(default=2, gt=0, le=32)
+    whisper_download_root: str | None = None
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
