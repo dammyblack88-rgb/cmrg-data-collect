@@ -110,14 +110,13 @@ automated coverage exist; it does not mean deployed or accepted end-to-end.
 
 ### Most recent relevant local evidence
 
-- Focused backend access/invitation/geofence/account-lifecycle suite:
-  **69 passed, 8 subtests passed**. SMTP delivery was mocked.
+- Full backend suite: **155 passed, 49 subtests passed**. The access,
+  invitation, geofence, and account-lifecycle module passed **69 tests, 8
+  subtests**. SMTP delivery was mocked. One upstream Starlette/AnyIO
+  deprecation warning remains.
 - Fresh disposable SQLite migration chain reached
   `0020_staff_invitations` and created the invitation table. No existing or
   production database was migrated.
-- Last recorded broad backend suite before the newest controlled-invitation
-  increment: **119 passed, 44 subtests passed**. Do not present this as a full
-  suite rerun after every latest change.
 - Frontend: latest recorded **59 tests passed** and `npm run build` succeeded;
   Vite reported a large-chunk warning. Run them again on the exact transferred
   revision.

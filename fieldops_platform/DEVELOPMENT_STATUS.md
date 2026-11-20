@@ -22,10 +22,12 @@ Updated: 2026-11-20
   through `0020_staff_invitations`; production import test confirmed the API
   imports without connecting to a PostgreSQL endpoint; external Compose
   `config --quiet` passed without starting services.
-- Existing regression checks: fieldwork/geofence/invitation suite **69 passed,
-  8 subtests**; country access API **9 passed**; frontend **59 passed** and
-  production bundle built (existing >500 kB chunk warning); Flutter **97
-  passed**.
+- Full backend suite: **155 passed, 49 subtests passed**. Focused results
+  include fieldwork/geofence/invitation **69 passed, 8 subtests**, country
+  access API **9 passed**, and production-config/migration/email **16 passed,
+  20 subtests**. One upstream Starlette/AnyIO deprecation warning remains.
+- Frontend **59 passed** and production bundle built (existing >500 kB chunk
+  warning); Flutter **97 passed**. These are local automated results only.
 - PostgreSQL grants, fresh/upgrade migration, rollback, restore, live email,
   authenticated browser, physical devices, monitoring, privacy/security signoff
   and concurrent fieldwork remain unverified. No staging/production services
