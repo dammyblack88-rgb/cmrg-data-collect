@@ -3,6 +3,11 @@ services:
     environment:
       SMTP_HOST: cmrgdc-staging-mailpit
       SMTP_PORT: "1025"
+      SMTP_SECURE: "false"
+      SMTP_USER: ""
+      SMTP_FROM_NAME: CMRG Data Collect Staging
+      SMTP_FROM_EMAIL: no-reply@staging.example.invalid
+      SMTP_AUTH_REQUIRED: "false"
       SMTP_USERNAME: ""
       SMTP_PASSWORD: ""
       SMTP_STARTTLS: "true"

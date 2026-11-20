@@ -7,16 +7,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, Response, JSONResponse
 from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from .config import settings, validate_email_settings, validate_odk_central_url, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, IdentityVerification, OtpChallenge, AccessRequest, RegistrationRequestEvent, PasswordResetToken
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, PasswordResetRequestIn, PasswordResetIn
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, MediaAsset, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .security import hash_password, verify_password, make_token, current_user, require_admin
+from .country_access import audit_country_access_bypass, audit_country_access_exception_use, country_access_decision, country_is_allowed, enforce_country_access, record_country_access_denial, verified_request_country
 from .xlsform import parse_upload
 from .xlsform_export import build_xlsform, XLSFormExportError
 from .verification import check_circular_geofence, point_in_geojson_boundary, validate_geojson_boundary
@@ -43,7 +44,10 @@ def normalize_trusted_origin(value: str) -> str | None:
 
 if os.getenv("ENVIRONMENT", "development").lower() == "production":
     validate_production_secret(settings.secret_key)
-    validate_production_database(settings.resolved_database_url)
+    validate_production_database(
+        settings.resolved_database_url,
+        require_tls=settings.database_require_tls,
+    )
     configured_origins = [value.strip() for value in settings.cors_origins.split(",")]
     if "*" in configured_origins or any(
         not normalize_trusted_origin(value) for value in configured_origins
@@ -63,30 +67,41 @@ if os.getenv("ENVIRONMENT", "development").lower() == "production":
     validate_email_settings(settings)
     validate_public_app_url(settings.public_app_url)
 
-Base.metadata.create_all(bind=engine)
-# Additive compatibility migration for existing installations. Existing data is preserved.
-from sqlalchemy import inspect, text
-_inspector = inspect(engine)
-if "submissions" in _inspector.get_table_names():
-    _cols = {c["name"] for c in _inspector.get_columns("submissions")}
-    with engine.begin() as _conn:
-        if "review_status" not in _cols: _conn.execute(text("ALTER TABLE submissions ADD COLUMN review_status VARCHAR(20) NOT NULL DEFAULT 'pending'"))
-        if "reviewed_by" not in _cols: _conn.execute(text("ALTER TABLE submissions ADD COLUMN reviewed_by INTEGER"))
-        if "review_note" not in _cols: _conn.execute(text("ALTER TABLE submissions ADD COLUMN review_note VARCHAR(2000) NOT NULL DEFAULT ''"))
-        if "gps_captured_at" not in _cols: _conn.execute(text("ALTER TABLE submissions ADD COLUMN gps_captured_at DATETIME"))
-        if "assignment_id" not in _cols:
-            _conn.execute(text("ALTER TABLE submissions ADD COLUMN assignment_id INTEGER REFERENCES assignments(id)"))
-            _conn.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_assignment_id ON submissions (assignment_id)"))
-if "users" in _inspector.get_table_names():
-    _user_cols = {c["name"] for c in _inspector.get_columns("users")}
-    if "tracking_enabled" not in _user_cols:
-        with engine.begin() as _conn: _conn.execute(text("ALTER TABLE users ADD COLUMN tracking_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
-    if "token_version" not in _user_cols:
-        with engine.begin() as _conn: _conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
-    if "department" not in _user_cols:
-        with engine.begin() as _conn: _conn.execute(text("ALTER TABLE users ADD COLUMN department VARCHAR(80) NOT NULL DEFAULT ''"))
-    if "email_verified" not in _user_cols:
-        with engine.begin() as _conn: _conn.execute(text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE"))
+def initialize_development_schema(target_engine):
+    Base.metadata.create_all(bind=target_engine)
+    # Keep the legacy SQLite development path compatible with older local files.
+    from sqlalchemy import inspect
+
+    inspector = inspect(target_engine)
+    if "submissions" in inspector.get_table_names():
+        columns = {column["name"] for column in inspector.get_columns("submissions")}
+        with target_engine.begin() as connection:
+            if "review_status" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN review_status VARCHAR(20) NOT NULL DEFAULT 'pending'"))
+            if "reviewed_by" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN reviewed_by INTEGER"))
+            if "review_note" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN review_note VARCHAR(2000) NOT NULL DEFAULT ''"))
+            if "gps_captured_at" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN gps_captured_at DATETIME"))
+            if "assignment_id" not in columns:
+                connection.execute(text("ALTER TABLE submissions ADD COLUMN assignment_id INTEGER REFERENCES assignments(id)"))
+                connection.execute(text("CREATE INDEX IF NOT EXISTS ix_submissions_assignment_id ON submissions (assignment_id)"))
+    if "users" in inspector.get_table_names():
+        columns = {column["name"] for column in inspector.get_columns("users")}
+        with target_engine.begin() as connection:
+            if "tracking_enabled" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN tracking_enabled BOOLEAN NOT NULL DEFAULT TRUE"))
+            if "token_version" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
+            if "department" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN department VARCHAR(80) NOT NULL DEFAULT ''"))
+            if "email_verified" not in columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE"))
+
+
+if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    initialize_development_schema(engine)
 os.makedirs(settings.upload_dir, exist_ok=True)
 app = FastAPI(title="CMRG Data Collect API", version="1.2.1")
 logger = logging.getLogger("cmrg.api")
@@ -153,15 +168,16 @@ def cmrg_workspace(db: Session) -> Organization:
             owner_email=settings.owner_email.lower(),
             internal_cmrg=True,
             primary_color="#D91E2A",
-            plan="enterprise",
+            plan="internal",
         )
         db.add(org)
         db.flush()
     return org
 
-with SessionLocal() as _db:
-    cmrg_workspace(_db)
-    _db.commit()
+if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    with SessionLocal() as _db:
+        cmrg_workspace(_db)
+        _db.commit()
 
 def is_owner(user: User) -> bool:
     return user.email.lower() == settings.owner_email.lower()
@@ -392,16 +408,13 @@ def require_platform_backup_access(user: User = Depends(current_user)) -> User:
         raise HTTPException(403, "Platform administrator access required for full database backups")
     return user
 
-def plan_limits(plan: str):
-    return {"starter": (5, 1000), "pro": (50, 20000), "enterprise": (1000000, 100000000)}.get(plan, (5, 1000))
-
 def user_data(user, org):
     brand = {"name": org.name, "primary": org.primary_color, "background": "#F8F7F4", "logo": org.logo_url}
     return {"id": user.id, "name": user.full_name, "email": user.email, "phone": user.phone,
             "role": user.role, "department": user.department, "email_verified": user.email_verified,
             "access_code": user.access_code, "tracking_enabled": user.tracking_enabled,
             "organization": {"id": org.id, "name": org.name, "slug": org.slug,
-                             "internal_cmrg": org.internal_cmrg, "brand": brand, "plan": org.plan}}
+                             "internal_cmrg": org.internal_cmrg, "brand": brand}}
 
 def form_data(f, version, assignment_id=None):
     return {"id": f.id, "title": version.title, "schema": version.schema,
@@ -627,14 +640,14 @@ def mail_admin_for_access_request(access_request: AccessRequest, link: str | Non
     )
     if link:
         message += f"\nReview requests in the CMRG administration area: {link}\n"
-    send_email(recipient, "CMRG staff access request", message)
+    send_email(recipient, "CMRG staff access request", message, category="admin_notification")
 
 
-def deliver_email(recipient: str, subject: str, body: str) -> None:
+def deliver_email(recipient: str, subject: str, body: str, category: str = "system") -> None:
     try:
-        send_email(recipient, subject, body)
+        send_email(recipient, subject, body, category=category)
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
-        logger.error("Email delivery failed for %s (%s)", recipient, type(exc).__name__)
+        logger.error("Email delivery failed category=%s error_type=%s", category, type(exc).__name__)
         raise HTTPException(503, "Email delivery is unavailable. Please retry later or contact a CMRG administrator.") from exc
 
 
@@ -678,6 +691,7 @@ def create_access_request(data: AccessRequestIn, request: Request, db: Session =
             f"Hello {access_request.full_name},\n\n"
             "Confirm that you own this email address to submit your CMRG access request for administrator review:\n"
             f"{link}\n\nThis link expires in 24 hours. If you did not make this request, you can ignore this email.",
+            category="verification",
         )
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
         db.rollback()
@@ -734,6 +748,7 @@ def resend_access_verification(data: AccessRequestResendIn, request: Request, db
             email,
             "Verify your CMRG Data Collect access request",
             f"Confirm your email address to continue your CMRG access request:\n{access_link(request, 'access_verification', token)}\n\nThis link expires in 24 hours.",
+            category="verification",
         )
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
         db.rollback()
@@ -800,8 +815,56 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
     set_session_cookies(response, token)
     return {"token": token, "user": user_data(user, org)}
 
+
+@app.post("/api/auth/staff-invitations/accept")
+def accept_staff_invitation(data: StaffInvitationAcceptIn, db: Session = Depends(get_db)):
+    token_hash = hashlib.sha256(data.token.encode()).hexdigest()
+    invitation = db.query(StaffInvitation).filter_by(
+        token_hash=token_hash,
+    ).with_for_update().first()
+    if not invitation or invitation.status != "pending":
+        raise HTTPException(400, "This staff invitation is invalid, revoked, or already used.")
+    if utc_aware(invitation.expires_at) <= datetime.now(timezone.utc):
+        raise HTTPException(400, "This staff invitation has expired. Ask a CMRG administrator to resend it.")
+    if db.query(User).filter(func.lower(User.email) == invitation.email.casefold()).first():
+        raise HTTPException(409, "An account with this email already exists. Contact a CMRG administrator.")
+    organization = db.get(Organization, invitation.organization_id)
+    if not organization:
+        raise HTTPException(409, "This staff invitation no longer belongs to an active workspace.")
+
+    accepted_user = User(
+        organization_id=invitation.organization_id,
+        full_name=invitation.full_name,
+        email=invitation.email,
+        phone=invitation.phone,
+        password_hash=hash_password(data.password),
+        access_code="".join(secrets.choice(string.digits) for _ in range(6)),
+        role=invitation.role,
+        department=invitation.department,
+        email_verified=True,
+        active=True,
+    )
+    db.add(accepted_user)
+    db.flush()
+    invitation.status = "accepted"
+    invitation.accepted_user_id = accepted_user.id
+    invitation.accepted_at = datetime.now(timezone.utc)
+    write_audit(db, accepted_user, "staff_invitation.accepted", "staff_invitation", invitation.id, {
+        "role": accepted_user.role,
+    })
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists or this invitation was already used.") from exc
+    return {
+        "email": accepted_user.email,
+        "message": "Invitation accepted. Your email is verified; sign in with the password you just created.",
+    }
+
+
 @app.post("/api/auth/login")
-def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
+def login(data: LoginIn, response: Response, request: Request, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     user = db.query(User).filter(func.lower(User.email) == email).first()
     if not user:
@@ -824,6 +887,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         raise HTTPException(403, "Your CMRG account is suspended. Contact an administrator.")
     if not user.email_verified:
         raise HTTPException(403, "Verify your email address before signing in.")
+    enforce_country_access(request, user, db)
     write_audit(db, user, "auth.login", "user", user.id, {})
     db.commit()
     token = make_token(user.id, user.token_version, remember_device=data.remember_device)
@@ -873,6 +937,7 @@ def request_password_reset(data: PasswordResetRequestIn, request: Request, db: S
             f"A password reset was requested for your CMRG account.\n\n"
             f"Continue securely within 30 minutes:\n{access_link(request, 'password_reset', token)}\n\n"
             "If you did not request this, ignore this email. Your password will not change.",
+            category="password_reset",
         )
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
         db.rollback()
@@ -945,6 +1010,171 @@ def update_branding(payload: dict, user: User = Depends(require_admin), db: Sess
     write_audit(db, user, "organization.branding.updated", "organization", org.id, {"name":org.name,"primary_color":org.primary_color})
     db.commit()
     return {"name":org.name,"primary_color":org.primary_color,"logo_url":org.logo_url,"internal_cmrg":org.internal_cmrg}
+
+@app.get("/api/admin/security/country-access")
+def get_country_access_policy(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    policy = db.get(CountryAccessPolicy, user.organization_id)
+    return {
+        "enabled": policy.enabled if policy else False,
+        "mode": policy.mode if policy else "allow",
+        "countries": policy.countries if policy else ["NG"],
+        "available_countries": sorted(ISO_ALPHA2_CODES),
+        "trusted_proxy_configured": bool(_trusted_proxy_networks),
+        "country_header": settings.country_code_header,
+        "emergency_bypass_active": settings.country_access_emergency_bypass,
+        "exceptions": country_access_exceptions_data(user.organization_id, db),
+    }
+
+
+@app.patch("/api/admin/security/country-access")
+def update_country_access_policy(
+    payload: CountryAccessPolicyIn,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    current_country = None
+    if payload.enabled:
+        if not _trusted_proxy_networks:
+            raise HTTPException(409, "Configure a trusted country-reporting proxy before enabling country restrictions.")
+        current_country = verified_request_country(request)
+        if current_country is None:
+            raise HTTPException(409, "Your country cannot be verified through the configured trusted proxy.")
+        if not country_is_allowed(current_country, payload.mode, set(payload.countries)):
+            raise HTTPException(409, "The new policy would block your current verified country; keep at least one administrator able to access the workspace.")
+
+    policy = db.get(CountryAccessPolicy, user.organization_id)
+    previous = {
+        "enabled": policy.enabled if policy else False,
+        "mode": policy.mode if policy else "allow",
+        "countries": policy.countries if policy else ["NG"],
+    }
+    if policy is None:
+        policy = CountryAccessPolicy(
+            organization_id=user.organization_id,
+            enabled=payload.enabled,
+            mode=payload.mode,
+            countries=payload.countries,
+            updated_by=user.id,
+        )
+        db.add(policy)
+    else:
+        policy.enabled = payload.enabled
+        policy.mode = payload.mode
+        policy.countries = payload.countries
+        policy.updated_by = user.id
+    write_audit(db, user, "security.country_access.updated", "country_access", user.organization_id, {
+        "previous": previous,
+        "enabled": payload.enabled,
+        "mode": payload.mode,
+        "countries": payload.countries,
+        "verified_admin_country": current_country,
+    })
+    db.commit()
+    db.refresh(policy)
+    return {
+        "enabled": policy.enabled,
+        "mode": policy.mode,
+        "countries": policy.countries,
+        "available_countries": sorted(ISO_ALPHA2_CODES),
+        "trusted_proxy_configured": bool(_trusted_proxy_networks),
+        "country_header": settings.country_code_header,
+        "emergency_bypass_active": settings.country_access_emergency_bypass,
+        "exceptions": country_access_exceptions_data(user.organization_id, db),
+    }
+
+
+def country_access_exceptions_data(organization_id: int, db: Session) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    exceptions = db.query(CountryAccessException).filter_by(
+        organization_id=organization_id,
+    ).all()
+    result = []
+    for exception in exceptions:
+        if utc_aware(exception.expires_at) <= now:
+            continue
+        account = db.get(User, exception.user_id)
+        approver = db.get(User, exception.approved_by)
+        if not account or account.organization_id != organization_id:
+            continue
+        result.append({
+            "user_id": account.id,
+            "name": account.full_name,
+            "email": account.email,
+            "reason": exception.reason,
+            "expires_at": utc_aware(exception.expires_at).isoformat(),
+            "approved_by": approver.full_name if approver else "Administrator",
+        })
+    return result
+
+
+@app.put("/api/admin/security/country-access/users/{target_user_id}/exception")
+def set_country_access_exception(
+    target_user_id: int,
+    payload: CountryAccessExceptionIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if payload.expires_at.utcoffset() is None:
+        raise HTTPException(422, "Exception expiry must include a timezone.")
+    expires_at = payload.expires_at.astimezone(timezone.utc)
+    now = datetime.now(timezone.utc)
+    if expires_at <= now or expires_at > now + timedelta(days=30):
+        raise HTTPException(422, "Temporary country exceptions must expire within the next 30 days.")
+    account = db.query(User).filter_by(
+        id=target_user_id,
+        organization_id=user.organization_id,
+        active=True,
+        email_verified=True,
+    ).first()
+    if not account:
+        raise HTTPException(404, "Active, verified account not found in this workspace.")
+    exception = db.get(CountryAccessException, (user.organization_id, account.id))
+    previous_expiry = utc_aware(exception.expires_at).isoformat() if exception else None
+    if exception is None:
+        exception = CountryAccessException(
+            organization_id=user.organization_id,
+            user_id=account.id,
+            reason=payload.reason,
+            expires_at=expires_at,
+            approved_by=user.id,
+        )
+        db.add(exception)
+    else:
+        exception.reason = payload.reason
+        exception.expires_at = expires_at
+        exception.approved_by = user.id
+    write_audit(db, user, "security.country_access.exception.updated", "country_access", account.id, {
+        "user_id": account.id,
+        "previous_expires_at": previous_expiry,
+        "expires_at": expires_at.isoformat(),
+        "reason": payload.reason,
+    })
+    db.commit()
+    return {
+        "user_id": account.id,
+        "name": account.full_name,
+        "email": account.email,
+        "reason": exception.reason,
+        "expires_at": expires_at.isoformat(),
+        "approved_by": user.full_name,
+    }
+
+
+@app.delete("/api/admin/security/country-access/users/{target_user_id}/exception")
+def revoke_country_access_exception(
+    target_user_id: int,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    exception = db.get(CountryAccessException, (user.organization_id, target_user_id))
+    if not exception:
+        raise HTTPException(404, "Temporary country access exception not found.")
+    db.delete(exception)
+    write_audit(db, user, "security.country_access.exception.revoked", "country_access", target_user_id, {})
+    db.commit()
+    return {"revoked": True, "user_id": target_user_id}
+
 
 @app.post("/api/admin/organization/join-code")
 def rotate_organization_join_code(user: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -1523,11 +1753,6 @@ def publish_questionnaire_draft(
 
     form = None
     if draft.form_id is None:
-        org = get_org(user, db)
-        max_forms, _ = plan_limits(org.plan)
-        active_count = db.query(Form).filter_by(organization_id=org.id, active=True).count()
-        if not is_owner(user) and active_count >= max_forms:
-            raise HTTPException(402, "Active form limit reached for this plan")
         form = Form(
             organization_id=user.organization_id,
             title=draft.title,
@@ -2260,6 +2485,42 @@ def project_activity(
     } for event, actor in rows]
 
 
+def send_assignment_notification(
+    assignment: Assignment,
+    project: Project | None,
+    questionnaire: FormVersion | None,
+    enumerator: User | None,
+) -> str:
+    if not enumerator or not enumerator.email_verified:
+        return "skipped_unverified"
+    project_name = project.name if project else "your assigned project"
+    questionnaire_title = questionnaire.title if questionnaire else "your assigned questionnaire"
+    due = _utc_isoformat(assignment.due_at) or "not set"
+    body = (
+        f"You have a CMRG Data Collect field assignment for {project_name}.\n\n"
+        f"Questionnaire: {questionnaire_title}\n"
+        f"Status: {assignment.status}\n"
+        f"Interview target: {assignment.target_count}\n"
+        f"Deadline: {due}\n\n"
+        "Sign in to CMRG Data Collect to view assignment instructions and collect responses."
+    )
+    try:
+        send_email(
+            enumerator.email,
+            f"CMRG field assignment: {project_name}",
+            body,
+            category="assignment",
+        )
+    except (smtplib.SMTPException, OSError, RuntimeError, ValueError) as exc:
+        logger.error(
+            "Assignment email notification failed assignment_id=%s error_type=%s",
+            assignment.id,
+            type(exc).__name__,
+        )
+        return "failed"
+    return "sent"
+
+
 @app.post("/api/projects/{project_id}/assignments")
 def create_assignment(project_id: int, payload: dict, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
     if set(payload) - {"form_id", "enumerator_id", "target_count", "due_at"}:
@@ -2309,9 +2570,11 @@ def create_assignment(project_id: int, payload: dict, user: User = Depends(requi
         "form_version_id": row.form_version_id, "enumerator_id": enumerator_id,
     })
     db.commit(); db.refresh(row)
+    notification_status = send_assignment_notification(row, project, pinned_version, enumerator)
     return {"id":row.id,"project_id":row.project_id,"form_id":row.form_id,
             "form_version_id":row.form_version_id,"enumerator_id":row.enumerator_id,
             "status":row.status,"target_count":row.target_count,
+            "notification_status":notification_status,
             "form_version_number":pinned_version.version_number if pinned_version else None,
             "form_title":pinned_version.title if pinned_version else form.title,
             "project_name":project.name,
@@ -2395,7 +2658,16 @@ def update_assignment(assignment_id: int, payload: dict, user: User = Depends(re
         "instruction_acknowledgement_reset": "instructions" in changed_fields,
     })
     db.commit(); db.refresh(row)
+    notification_status = "not_needed"
+    if changed_fields:
+        notification_status = send_assignment_notification(
+            row,
+            db.get(Project, row.project_id),
+            db.get(FormVersion, row.form_version_id) if row.form_version_id else None,
+            db.get(User, row.enumerator_id),
+        )
     return {"id":row.id,"status":row.status,"target_count":row.target_count,
+            "notification_status":notification_status,
             "due_at":_utc_isoformat(row.due_at),
             "instructions":row.instructions,
             "instructions_updated_at":row.instructions_updated_at.isoformat() if row.instructions_updated_at else None,
@@ -2510,11 +2782,6 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
             raise HTTPException(403, "One or more media answers are unavailable to this account")
         if any(asset.submission_id is not None for asset in media_assets):
             raise HTTPException(409, "One or more media assets are already linked to a submission")
-    _, max_monthly = plan_limits(get_org(user, db).plan)
-    start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    count = db.query(Submission).filter(Submission.organization_id == user.organization_id,
-                                         Submission.submitted_at >= start).count()
-    if not is_owner(user) and count >= max_monthly: raise HTTPException(402, "Monthly submission limit reached")
     verified, distance, flags = True, None, []
     if data.duration_seconds < 10: flags.append("short_interview_duration")
     if data.duration_seconds > 4 * 60 * 60: flags.append("unusually_long_interview")
@@ -3005,6 +3272,18 @@ async def live(websocket: WebSocket, org_id: int):
             )
             await close_live_socket(websocket)
             return
+        access_decision = country_access_decision(websocket, user, db)
+        if not access_decision.allowed:
+            record_country_access_denial(db, user, access_decision)
+            logger.warning(
+                "Live WebSocket country access rejected (user_id=%s organization_id=%s reason=%s)",
+                user.id, org_id, access_decision.reason,
+            )
+            await close_live_socket(websocket)
+            return
+        audit_country_access_bypass(db, user)
+        if access_decision.reason == "verified_account_exception":
+            audit_country_access_exception_use(db, user)
         await websocket.accept(subprotocol="cmrg-auth")
         sockets.setdefault(org_id, set()).add(websocket)
         socket_users[websocket] = user.id
@@ -3052,6 +3331,14 @@ async def live(websocket: WebSocket, org_id: int):
                         or current_user_record.role not in ("supervisor", "research_manager", "situation_room_officer", "org_admin", "platform_admin", "super_admin")):
                     await close_live_socket(websocket)
                     return
+                access_decision = country_access_decision(websocket, current_user_record, db)
+                if not access_decision.allowed:
+                    record_country_access_denial(db, current_user_record, access_decision)
+                    await close_live_socket(websocket)
+                    return
+                audit_country_access_bypass(db, current_user_record)
+                if access_decision.reason == "verified_account_exception":
+                    audit_country_access_exception_use(db, current_user_record)
                 last_auth_check = time.monotonic()
     except WebSocketDisconnect:
         pass
@@ -3801,6 +4088,7 @@ def admin_resend_access_verification(request_id: int, request: Request,
             "Verify your CMRG Data Collect access request",
             f"Confirm your email address to continue your CMRG access request:\n"
             f"{access_link(request, 'access_verification', token)}\n\nThis link expires in 24 hours.",
+            category="verification",
         )
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
         db.rollback()
@@ -3864,6 +4152,7 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
                 f"Hello {access_request.full_name},\n\n"
                 f"Your CMRG account has been approved as {approved_user.role.replace('_', ' ')} "
                 f"in {approved_user.department}.\nYou can now sign in at {settings.public_app_url or str(request.base_url).rstrip('/')}.\n",
+                category="access_approval",
             )
         except (smtplib.SMTPException, OSError, RuntimeError) as exc:
             db.rollback()
@@ -3888,7 +4177,7 @@ def review_access_request(request_id: int, data: AccessRequestReviewIn, request:
     registration_event(db, access_request, action, user, {"note": note})
     write_audit(db, user, f"access_request.{data.action}", "access_request", access_request.id, {"note": note})
     try:
-        send_email(access_request.email, subject, body)
+        send_email(access_request.email, subject, body, category="admin_notification")
     except (smtplib.SMTPException, OSError, RuntimeError) as exc:
         db.rollback()
         logger.error("Access-request decision email failed (%s)", type(exc).__name__)
@@ -3904,21 +4193,189 @@ def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db
              "active": u.active, "tracking_enabled": u.tracking_enabled, "created_at": u.created_at.isoformat()}
             for u in db.query(User).filter_by(organization_id=user.organization_id).order_by(User.created_at.desc()).all()]
 
+
+def staff_invitation_data(invitation: StaffInvitation) -> dict:
+    status = invitation.status
+    if status == "pending" and utc_aware(invitation.expires_at) <= datetime.now(timezone.utc):
+        status = "expired"
+    return {
+        "id": invitation.id,
+        "name": invitation.full_name,
+        "email": invitation.email,
+        "phone": invitation.phone,
+        "role": invitation.role,
+        "department": invitation.department,
+        "status": status,
+        "expires_at": invitation.expires_at.isoformat(),
+        "invited_by": invitation.invited_by,
+        "accepted_user_id": invitation.accepted_user_id,
+        "created_at": invitation.created_at.isoformat(),
+        "accepted_at": invitation.accepted_at.isoformat() if invitation.accepted_at else None,
+        "revoked_at": invitation.revoked_at.isoformat() if invitation.revoked_at else None,
+    }
+
+
+@app.get("/api/admin/staff-invitations")
+def list_staff_invitations(
+    offset: int = 0,
+    limit: int = 50,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    offset = max(0, offset)
+    limit = min(100, max(1, limit))
+    query = db.query(StaffInvitation).filter_by(organization_id=user.organization_id)
+    total = query.count()
+    invitations = query.order_by(
+        StaffInvitation.created_at.desc(),
+        StaffInvitation.id.desc(),
+    ).offset(offset).limit(limit).all()
+    return {
+        "items": [staff_invitation_data(item) for item in invitations],
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+    }
+
+
+@app.post("/api/admin/staff-invitations", status_code=201)
+def create_staff_invitation(
+    data: StaffInvitationIn,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    email = str(data.email).strip().lower()
+    organization = db.query(Organization).filter_by(
+        id=user.organization_id,
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Workspace not found")
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists.")
+    if db.query(AccessRequest).filter(
+        AccessRequest.organization_id == user.organization_id,
+        func.lower(AccessRequest.email) == email,
+        AccessRequest.status.in_(("pending_email", "pending_review", "info_requested")),
+    ).first():
+        raise HTTPException(409, "An access request for this email is already in progress.")
+    now = datetime.now(timezone.utc)
+    if db.query(StaffInvitation).filter(
+        StaffInvitation.organization_id == user.organization_id,
+        func.lower(StaffInvitation.email) == email,
+        StaffInvitation.status == "pending",
+        StaffInvitation.expires_at > now,
+    ).first():
+        raise HTTPException(409, "A pending invitation already exists for this email.")
+
+    token = secrets.token_urlsafe(32)
+    invitation = StaffInvitation(
+        organization_id=user.organization_id,
+        full_name=data.full_name.strip(),
+        email=email,
+        phone=data.phone.strip(),
+        role=data.role,
+        department=data.department,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        expires_at=now + timedelta(days=7),
+        invited_by=user.id,
+    )
+    db.add(invitation)
+    db.flush()
+    write_audit(db, user, "staff_invitation.created", "staff_invitation", invitation.id, {
+        "role": invitation.role,
+        "department": invitation.department,
+    })
+    role_label = invitation.role.replace("_", " ")
+    invitation_url = access_link(request, "staff_invitation", token)
+    try:
+        send_email(
+            invitation.email,
+            "You are invited to CMRG Data Collect",
+            f"Hello {invitation.full_name},\n\n"
+            f"A CMRG administrator invited you to {organization.name} as a {role_label} "
+            f"in {invitation.department}.\n\n"
+            f"Accept this individual invitation and set your password here:\n{invitation_url}\n\n"
+            "The link expires in 7 days and can be used once. If you did not expect this invitation, "
+            "ignore this message or contact CMRG.",
+            category="staff_invitation",
+        )
+    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
+        db.rollback()
+        logger.error("Staff invitation email failed category=staff_invitation error_type=%s", type(exc).__name__)
+        raise HTTPException(503, "Invitation email delivery failed. No invitation was saved; retry later.") from exc
+    db.commit()
+    db.refresh(invitation)
+    return staff_invitation_data(invitation)
+
+
+@app.post("/api/admin/staff-invitations/{invitation_id}/resend")
+def resend_staff_invitation(
+    invitation_id: int,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    invitation = db.query(StaffInvitation).filter_by(
+        id=invitation_id,
+        organization_id=user.organization_id,
+    ).with_for_update().first()
+    if not invitation:
+        raise HTTPException(404, "Staff invitation not found.")
+    if invitation.status != "pending":
+        raise HTTPException(409, "Only pending invitations can be resent.")
+    token = secrets.token_urlsafe(32)
+    invitation.token_hash = hashlib.sha256(token.encode()).hexdigest()
+    invitation.expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    write_audit(db, user, "staff_invitation.resent", "staff_invitation", invitation.id, {})
+    role_label = invitation.role.replace("_", " ")
+    invitation_url = access_link(request, "staff_invitation", token)
+    try:
+        send_email(
+            invitation.email,
+            "Your CMRG Data Collect invitation",
+            f"Hello {invitation.full_name},\n\n"
+            f"Your invitation to join as a {role_label} in {invitation.department} is still pending.\n"
+            f"Accept it and set your password here:\n{invitation_url}\n\n"
+            "This link replaces any previous invitation link and expires in 7 days.",
+            category="staff_invitation",
+        )
+    except (smtplib.SMTPException, OSError, RuntimeError) as exc:
+        db.rollback()
+        logger.error("Staff invitation resend failed category=staff_invitation error_type=%s", type(exc).__name__)
+        raise HTTPException(503, "Invitation email delivery failed. The previous invitation remains valid.") from exc
+    db.commit()
+    db.refresh(invitation)
+    return staff_invitation_data(invitation)
+
+
+@app.delete("/api/admin/staff-invitations/{invitation_id}")
+def revoke_staff_invitation(
+    invitation_id: int,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    invitation = db.query(StaffInvitation).filter_by(
+        id=invitation_id,
+        organization_id=user.organization_id,
+    ).with_for_update().first()
+    if not invitation:
+        raise HTTPException(404, "Staff invitation not found.")
+    if invitation.status != "pending":
+        raise HTTPException(409, "Only pending invitations can be revoked.")
+    invitation.status = "revoked"
+    invitation.revoked_at = datetime.now(timezone.utc)
+    write_audit(db, user, "staff_invitation.revoked", "staff_invitation", invitation.id, {})
+    db.commit()
+    return {"revoked": True, "id": invitation.id}
+
+
 @app.post("/api/admin/users")
-def create_user(data: RegisterIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if db.query(User).filter(func.lower(User.email) == data.email.lower()).first():
-        raise HTTPException(409, "Email already registered")
-    if data.organization_slug != get_org(user, db).slug:
-        raise HTTPException(400, "User must belong to your workspace")
-    allowed = {"enumerator", "supervisor", "research_manager", "situation_room_officer", "data_analyst", "org_admin"}
-    role = getattr(data, "role", None) or "enumerator"
-    if role not in allowed: raise HTTPException(422, "Unsupported role")
-    new_user = User(organization_id=user.organization_id, full_name=data.full_name,
-                    email=data.email.lower(), phone=data.phone, password_hash=hash_password(data.password),
-                    access_code="".join(secrets.choice(string.digits) for _ in range(6)), role=role,
-                    department=data.department, email_verified=True)
-    db.add(new_user); db.flush(); write_audit(db, user, "user.created", "user", new_user.id, {"role": role})
-    db.commit(); return {"id": new_user.id, "name": new_user.full_name, "role": new_user.role}
+def create_user(user: User = Depends(require_admin)):
+    raise HTTPException(
+        410,
+        "Direct account creation is closed. Create an individual staff invitation so the recipient can verify their email and set their own password.",
+    )
 
 @app.patch("/api/admin/users/{user_id}")
 def update_user(user_id: int, payload: dict, background_tasks: BackgroundTasks,

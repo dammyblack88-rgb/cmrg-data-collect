@@ -148,6 +148,41 @@ class AccessRequestReviewIn(BaseModel):
         return department
 
 
+class StaffInvitationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str = Field(default="", max_length=40)
+    role: Literal[
+        "enumerator",
+        "supervisor",
+        "research_manager",
+        "situation_room_officer",
+        "data_analyst",
+        "org_admin",
+    ]
+    department: str
+
+    @field_validator("department")
+    @classmethod
+    def valid_department(cls, department: str) -> str:
+        if department not in DEPARTMENTS:
+            raise ValueError("Select a valid CMRG department")
+        return department
+
+
+class StaffInvitationAcceptIn(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    password: str = Field(min_length=12, max_length=72)
+    confirm_password: str = Field(min_length=12, max_length=72)
+
+    @model_validator(mode="after")
+    def validate_password(self):
+        if self.password != self.confirm_password:
+            raise ValueError("Passwords do not match")
+        _validate_strong_password(self.password)
+        return self
+
+
 class PasswordResetRequestIn(BaseModel):
     email: EmailStr
 
@@ -368,3 +403,55 @@ class FieldIncidentIn(BaseModel):
 class FieldIncidentUpdateIn(BaseModel):
     status: Literal["acknowledged", "needs_follow_up", "resolved"]
     supervisor_note: str = Field(default="", max_length=2000)
+
+
+ISO_ALPHA2_CODES = frozenset(
+    "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ "
+    "BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "
+    "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ "
+    "DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "
+    "GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY "
+    "HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP "
+    "KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY "
+    "MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ "
+    "NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY "
+    "QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ "
+    "TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ "
+    "VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+    .split()
+)
+
+
+class CountryAccessPolicyIn(BaseModel):
+    enabled: bool = False
+    mode: Literal["allow", "deny"] = "allow"
+    countries: list[str] = Field(default_factory=lambda: ["NG"], max_length=len(ISO_ALPHA2_CODES))
+
+    @field_validator("countries")
+    @classmethod
+    def validate_countries(cls, countries: list[str]) -> list[str]:
+        normalized = [country.strip().upper() for country in countries]
+        if any(country not in ISO_ALPHA2_CODES for country in normalized):
+            raise ValueError("Countries must use valid ISO 3166-1 alpha-2 codes")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Country codes must be unique")
+        return normalized
+
+    @model_validator(mode="after")
+    def enabled_allow_list_must_not_be_empty(self):
+        if self.enabled and self.mode == "allow" and not self.countries:
+            raise ValueError("An enabled allow-list must contain at least one country")
+        return self
+
+
+class CountryAccessExceptionIn(BaseModel):
+    expires_at: datetime
+    reason: str = Field(min_length=10, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_exception_reason(cls, reason: str) -> str:
+        normalized = reason.strip()
+        if len(normalized) < 10:
+            raise ValueError("Explain why this account needs a temporary country access exception")
+        return normalized

@@ -1,19 +1,26 @@
 from logging.config import fileConfig
+import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
-from app.config import settings
+from app.config import settings, validate_production_database
 from app.db import Base
 from app import models  # noqa: F401 - register all model metadata
 config = context.config
 if config.config_file_name: fileConfig(config.config_file_name)
 target_metadata = Base.metadata
+migration_database_url = os.getenv("MIGRATION_DATABASE_URL") or settings.resolved_database_url
+if os.getenv("ENVIRONMENT", "development").lower() == "production":
+    validate_production_database(
+        migration_database_url,
+        require_tls=settings.database_require_tls,
+    )
 
 def run_migrations_offline():
-    context.configure(url=settings.resolved_database_url, target_metadata=target_metadata, literal_binds=True, dialect_opts={"paramstyle":"named"}, compare_type=True)
+    context.configure(url=migration_database_url, target_metadata=target_metadata, literal_binds=True, dialect_opts={"paramstyle":"named"}, compare_type=True)
     with context.begin_transaction(): context.run_migrations()
 
 def run_migrations_online():
-    connectable = engine_from_config({"sqlalchemy.url":settings.resolved_database_url}, prefix="sqlalchemy.", poolclass=pool.NullPool)
+    connectable = engine_from_config({"sqlalchemy.url":migration_database_url}, prefix="sqlalchemy.", poolclass=pool.NullPool)
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction(): context.run_migrations()

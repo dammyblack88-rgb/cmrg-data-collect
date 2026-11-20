@@ -2,6 +2,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from urllib.parse import urlsplit
+from email.utils import parseaddr
 
 class Settings(BaseSettings):
     database_url: str | None = None
@@ -10,6 +11,7 @@ class Settings(BaseSettings):
     database_name: str | None = None
     database_user: str | None = None
     database_password: str | None = None
+    database_require_tls: bool = False
     database_pool_size: int = Field(default=5, gt=0, le=100)
     database_max_overflow: int = Field(default=5, ge=0, le=100)
     database_pool_timeout_seconds: int = Field(default=30, gt=0, le=300)
@@ -20,11 +22,19 @@ class Settings(BaseSettings):
     registration_admin_email: str = ""
     smtp_host: str = ""
     smtp_port: int = Field(default=587, gt=0, le=65535)
+    smtp_secure: bool = False
+    smtp_user: str = ""
+    smtp_from_name: str = ""
+    smtp_from_email: str = ""
+    smtp_auth_required: bool = True
+    # Legacy SMTP variables remain accepted for existing installations.
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_sender: str = ""
     smtp_starttls: bool = True
     trusted_proxy_ips: str = ""
+    country_code_header: str = "CF-IPCountry"
+    country_access_emergency_bypass: bool = False
     upload_dir: str = "./uploads"
     gps_max_accuracy_meters: float = Field(default=100, gt=0, le=10000)
     gps_max_age_seconds: int = Field(default=300, gt=0, le=3600)
@@ -33,6 +43,9 @@ class Settings(BaseSettings):
     @property
     def resolved_database_url(self) -> str | URL:
         if self.database_url:
+            url = make_url(self.database_url)
+            if url.drivername == "postgresql":
+                return url.set(drivername="postgresql+psycopg")
             return self.database_url
         if self.database_host:
             if not all((self.database_name, self.database_user, self.database_password)):
@@ -53,19 +66,39 @@ class Settings(BaseSettings):
     def is_sqlite(self) -> bool:
         return make_url(self.resolved_database_url).get_backend_name() == "sqlite"
 
+    @property
+    def resolved_smtp_user(self) -> str:
+        return self.smtp_user.strip() or self.smtp_username.strip()
+
+    @property
+    def resolved_smtp_sender_name(self) -> str:
+        legacy_name, _ = parseaddr(self.smtp_sender)
+        return self.smtp_from_name.strip() or legacy_name or "CMRG Data Collect"
+
+    @property
+    def resolved_smtp_sender_email(self) -> str:
+        _, legacy_email = parseaddr(self.smtp_sender)
+        return self.smtp_from_email.strip() or legacy_email
+
 
 settings = Settings()
 
 
-def validate_production_database(database_url: str | URL) -> None:
+def validate_production_database(database_url: str | URL, require_tls: bool = False) -> None:
     url = make_url(database_url)
     if (url.get_backend_name() != "postgresql" or not url.host or not url.database
             or not url.username or not url.password):
         raise RuntimeError(
             "Production requires PostgreSQL configured with a host, database, username and password"
         )
-    if not url.drivername.startswith("postgresql+"):
-        raise RuntimeError("Production PostgreSQL connections must name an installed SQLAlchemy driver")
+    if url.drivername != "postgresql+psycopg":
+        raise RuntimeError("Production PostgreSQL connections must use the installed psycopg driver")
+    if require_tls and str(url.query.get("sslmode", "")).lower() not in {
+        "require",
+        "verify-ca",
+        "verify-full",
+    }:
+        raise RuntimeError("The configured production PostgreSQL URL must require TLS")
 
 
 def validate_production_secret(secret_key: str) -> None:
@@ -102,12 +135,35 @@ def validate_odk_central_url(odk_url: str) -> None:
 
 
 def validate_email_settings(configuration: Settings) -> None:
-    if not configuration.smtp_host or not configuration.smtp_sender:
-        raise RuntimeError("SMTP_HOST and SMTP_SENDER are required for email verification and password recovery")
-    if not configuration.smtp_starttls:
-        raise RuntimeError("SMTP_STARTTLS must be enabled for production email delivery")
-    if bool(configuration.smtp_username) != bool(configuration.smtp_password):
-        raise RuntimeError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+    sender_email = configuration.resolved_smtp_sender_email
+    if not configuration.smtp_host or not sender_email:
+        raise RuntimeError("SMTP_HOST and SMTP_FROM_EMAIL are required for email verification and password recovery")
+    if (
+        configuration.smtp_host.strip().casefold() == "smtppro.zoho.com"
+        and configuration.smtp_port == 465
+        and not configuration.smtp_secure
+    ):
+        raise RuntimeError("Zoho SMTP on port 465 requires implicit SSL with SMTP_SECURE=true")
+    if (
+        configuration.smtp_host.strip().casefold() == "smtppro.zoho.com"
+        and not configuration.smtp_auth_required
+    ):
+        raise RuntimeError("Zoho SMTP requires authentication with SMTP_AUTH_REQUIRED=true")
+    if not configuration.smtp_secure and not configuration.smtp_starttls:
+        raise RuntimeError("SMTP_SECURE or SMTP_STARTTLS must enable transport encryption")
+    username = configuration.resolved_smtp_user
+    if bool(username) != bool(configuration.smtp_password):
+        raise RuntimeError("SMTP_USER and SMTP_PASSWORD must be configured together")
+    if configuration.smtp_auth_required and not (username and configuration.smtp_password):
+        raise RuntimeError("SMTP_USER and SMTP_PASSWORD are required when SMTP_AUTH_REQUIRED is enabled")
+    try:
+        from email.headerregistry import Address
+
+        Address(addr_spec=sender_email)
+    except ValueError as exc:
+        raise RuntimeError("SMTP_FROM_EMAIL must be a valid email address") from exc
+    if not configuration.country_code_header.isascii() or not configuration.country_code_header.replace("-", "").isalnum():
+        raise RuntimeError("COUNTRY_CODE_HEADER must be a valid HTTP header name")
 
 
 def validate_public_app_url(public_app_url: str) -> None:

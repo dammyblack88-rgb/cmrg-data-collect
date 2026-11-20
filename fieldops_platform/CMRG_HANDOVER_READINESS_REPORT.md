@@ -22,13 +22,61 @@ The existing React Situation Room has been extended in place: Flutter opt-in for
 
 Local automated checks pass. These are **development-environment results**, not proof of PostgreSQL deployment, security certification, recovery capability, device reliability, capacity, or production readiness. There is no hosted CMRG URL or production database configured by this work.
 
+## Controlled staff access update — 20 November 2026
+
+- The existing applicant email-verification, administrator-approval, role, and
+  account-status APIs were present, but the access-request review and staff
+  management screens were not connected to the application.
+- The screens are now mounted. Administrators can issue individual, expiring,
+  single-use invitations, assign a role, resend or revoke invitations, manage
+  existing roles, and deactivate/reactivate accounts. Deactivation does not
+  delete submissions or audit records. Invitation acceptance verifies the
+  email address and lets the recipient set a password.
+- A company email domain does not grant authorization. Applicant registration
+  remains subject to email verification and administrator approval. No supplied
+  staff-directory addresses were imported, used to create accounts, or sent
+  invitations. The legacy direct-create endpoint returns HTTP 410.
+- Alembic migration `0020_staff_invitations` was verified through a complete
+  fresh migration on a disposable SQLite database only. It has not been applied
+  to any existing or production database.
+- The focused backend suite passed (**69 tests, 8 subtests**). Real SMTP
+  delivery, PostgreSQL migration, an authenticated browser acceptance workflow,
+  and deployment remain unverified; this is not a production-readiness claim.
+
+## Internal company platform policy update — 20 November 2026
+
+- CMRG Data Collect is an internal company platform, not a public paid service.
+  Payment providers, subscriptions, paid activation, subscription expiry,
+  invoice-related suspension, and enumerator payment requirements are out of
+  scope.
+- Removed the legacy Starter/Pro/Enterprise form-publishing and monthly
+  submission caps that could return HTTP 402. Authentication, approved-account
+  status, assigned role, workspace/project authorization, and security rules
+  remain enforced.
+- Legacy organization `plan` values remain in the database for schema
+  compatibility only; they are not used to gate access or returned in the user
+  profile. The settings page no longer displays a paid-tier label.
+- CMRG should own and directly pay for hosting, database, domain, email,
+  storage, backup, and monitoring accounts. SimeonJrStudios recognition and
+  any optional $80–$150/month maintenance/support arrangement are separate
+  from application access and should be covered by the delivery agreement.
+- Planning infrastructure is about **$98–$99/month** before variable usage,
+  separately priced media storage, monitoring, taxes, and high availability.
+  Including optional maintenance gives about **$178–$249/month** before those
+  exclusions. These are unapproved estimates; no paid service was activated.
+- The **10,000+ project** objective remains unverified. It requires realistic
+  PostgreSQL concurrency, media, GPS, export, backup, and recovery testing;
+  project-row counts alone do not prove capacity.
+- See [COMPANY_PLATFORM_HANDOVER_POLICY.md](./COMPANY_PLATFORM_HANDOVER_POLICY.md)
+  for account ownership, cost assumptions, recognition, and delivery policy.
+
 ## Staging preparation update — 19 November 2026
 
 - The Compose file and environment inputs were inspected. A placeholder-only
   staging template and an operator deployment, migration, isolated-restore, and
   rollback procedure are now in
   [STAGING_DEPLOYMENT_RUNBOOK.md](./STAGING_DEPLOYMENT_RUNBOOK.md).
-- The migration graph has one linear Alembic head (`0015_human_review_identity`).
+- The migration graph has one linear Alembic head (`0020_staff_invitations`).
   A fresh disposable SQLite database migrated through that head; PostgreSQL
   compatibility has not been tested.
 - Compose configuration validation passed with both the generic and staging
@@ -54,11 +102,43 @@ Local automated checks pass. These are **development-environment results**, not 
   devices, and CMRG approvals remain external prerequisites. No readiness
   percentage or production status has been advanced.
 
+## Database and hosting evaluation update — 20 November 2026
+
+- The effective local backend configuration resolves to SQLite; no
+  `DATABASE_URL` or remote database host is configured. This was inspected
+  without printing credentials or connecting to a database.
+- Generic Compose retains its local PostgreSQL 16 service and now has a
+  one-shot migration job before API startup; neither service was started.
+- A new external-PostgreSQL Compose file avoids starting a database container
+  and accepts separate migration/runtime URLs. Its configuration validates
+  statically, but PostgreSQL grants, migration and runtime behavior have not
+  been exercised against a real PostgreSQL server.
+- A safe settings change now normalizes standard `postgresql://` provider URLs
+  to the installed `postgresql+psycopg` driver while retaining TLS URL options.
+  This does not connect to a database.
+- The database/hosting comparison recommends Neon Scale PostgreSQL with the
+  existing app hosted on a CMRG-controlled DigitalOcean Droplet. This is a
+  recommendation only; no provider account, database, payment, or deployment
+  was made. See [DATABASE_HOSTING_DECISION_2026-11-20.md](./DATABASE_HOSTING_DECISION_2026-11-20.md)
+  for the comparison, cost estimate, blockers, and rollout gates.
+- The production API image now starts Uvicorn without applying migrations,
+  and production imports no longer create tables or initialize the CMRG
+  organization. Local non-production SQLite bootstrap behavior remains.
+  PostgreSQL role separation and actual migration/backup/restore testing remain
+  blockers.
+- Safe local verification passed: migration/startup/config/email tests
+  (**16 passed, 16 subtests**), the fieldwork suite (**69 passed, 8
+  subtests**), the country API suite (**9 passed**), frontend tests/build
+  (**59 passed; existing large-chunk warning**), and Flutter tests (**97
+  passed**). A migration-only SQLite test reached `0020_staff_invitations`.
+  These do not verify PostgreSQL or field-device operation.
+
 ## 2. What is implemented
 
 ### Research and questionnaire workflow
 
 - Tenant-scoped workspaces, users, roles, authentication, user administration, and invitation-code onboarding.
+- Individual administrator-issued email invitations and mounted access-request/staff-management screens; email-domain membership alone grants no access. This workflow is automated-test verified but not yet accepted through a deployed authenticated browser.
 - Research projects with lifecycle states, project-owned questionnaires, and paginated project retrieval.
 - A visual questionnaire builder for common question types, advanced schema editing, and XLSForm/Excel/CSV import.
 - Immutable questionnaire-version snapshots and version history/publishing APIs.
@@ -191,8 +271,19 @@ These are not authenticated, real-device field tests. The dashboard has not been
 4. **Limited pilot:** only after approval, collect the minimum necessary real data on managed devices with trained staff and tested recovery.
 5. **Production decision:** review measured reliability, sync loss, data quality, load, restore, incidents, and user feedback. Decide separately whether CMRG can discontinue SurveyCTO; this report does not establish feature or operational parity.
 
+### SurveyCTO transition gate
+
+Do not cancel SurveyCTO based only on local tests, a successful deployment, or
+this handover. CMRG should first complete representative questionnaire
+comparison, authenticated PostgreSQL staging acceptance, device/offline/media
+testing, backup restore, privacy/security sign-off, and a supervised parallel
+pilot with reconciliation and a rollback plan. Only the authorized CMRG
+contract owner should decide when to end the SurveyCTO service.
+
 ## 8. Handover references
 
+- [Samuel / VirtualShare technical handover](./SAMUEL_VIRTUALSHARE_HANDOVER.md) — current stack, local-only worktree warning, verification evidence, production blockers, and phased takeover plan.
+- [Company platform handover policy](./COMPANY_PLATFORM_HANDOVER_POLICY.md) — payment-free internal access, CMRG account ownership, cost planning, developer recognition, and capacity objective.
 - [Staging deployment runbook](./STAGING_DEPLOYMENT_RUNBOOK.md) — secret-safe staging setup, migration, rollback, backup, and restore procedure.
 - [Staging acceptance checklist](./STAGING_ACCEPTANCE_CHECKLIST.md) — required PostgreSQL, device-to-Situation-Room, recovery, load, and approval evidence.
 - [Build verification](./BUILD_VERIFICATION.md) — exact local test results and unverified environments.

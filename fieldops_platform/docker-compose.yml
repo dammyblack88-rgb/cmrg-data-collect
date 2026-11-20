@@ -14,6 +14,20 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build: ./backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_NAME: fieldops
+      DATABASE_USER: fieldops
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build: ./backend
     restart: unless-stopped
@@ -33,10 +47,18 @@ services:
       REGISTRATION_ADMIN_EMAIL: ${REGISTRATION_ADMIN_EMAIL:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_AUTH_REQUIRED: ${SMTP_AUTH_REQUIRED:-true}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_SENDER: ${SMTP_SENDER:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      COUNTRY_CODE_HEADER: ${COUNTRY_CODE_HEADER:-CF-IPCountry}
+      COUNTRY_ACCESS_EMERGENCY_BYPASS: ${COUNTRY_ACCESS_EMERGENCY_BYPASS:-false}
       BOOTSTRAP_ADMIN_TOKEN: ${BOOTSTRAP_ADMIN_TOKEN:-}
       ALLOW_PUBLIC_WORKSPACE_REGISTRATION: ${ALLOW_PUBLIC_WORKSPACE_REGISTRATION:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
@@ -53,15 +75,14 @@ services:
       BACKUP_TEMP_DIR: /app/backup-tmp
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-12}
       API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-300}
-      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     tmpfs:
       - /app/backup-tmp:rw,noexec,nosuid,size=${BACKUP_TEMPFS_SIZE:-2g},mode=0700
     volumes:
       - api_uploads:/app/uploads
       - api_backups:/app/backups
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 20s

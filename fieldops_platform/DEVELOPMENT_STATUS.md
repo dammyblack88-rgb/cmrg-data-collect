@@ -2,6 +2,91 @@
 
 Updated: 2026-11-20
 
+## PostgreSQL deployment separation — 20 November 2026
+
+- Production API import no longer creates tables, runs legacy compatibility
+  DDL, or inserts the CMRG workspace. The legacy schema bootstrap remains
+  limited to non-production local development. First administrator bootstrap
+  or a verified access request creates the organization through the existing
+  request transaction.
+- The backend image now starts Uvicorn only. Generic local Compose has a
+  one-shot migration job before API startup. Alembic accepts
+  `MIGRATION_DATABASE_URL` independently from the runtime `DATABASE_URL`.
+- Added `docker-compose.external-postgres.yml`, which does not launch a
+  database and separates the migration and application database URLs. Added
+  `.env.external-postgres.example` as a secret-free template. It explicitly
+  leaves optional ODK/SMS blank and country restrictions inactive. No domain,
+  database credential, proxy address, or production secret was invented.
+- Automated verification: startup/migration/config/email tests **16 passed,
+  16 subtests**; migration URL test migrated a disposable SQLite database
+  through `0020_staff_invitations`; production import test confirmed the API
+  imports without connecting to a PostgreSQL endpoint; external Compose
+  `config --quiet` passed without starting services.
+- Existing regression checks: fieldwork/geofence/invitation suite **69 passed,
+  8 subtests**; country access API **9 passed**; frontend **59 passed** and
+  production bundle built (existing >500 kB chunk warning); Flutter **97
+  passed**.
+- PostgreSQL grants, fresh/upgrade migration, rollback, restore, live email,
+  authenticated browser, physical devices, monitoring, privacy/security signoff
+  and concurrent fieldwork remain unverified. No staging/production services
+  or databases were started or changed.
+
+## Controlled staff access — 20 November 2026
+
+- Before this increment, applicant email verification and administrator
+  approval APIs and user role/status APIs existed, but their access-request
+  review and staff-management screens were not mounted in the application.
+  Email-domain membership was not used as authorization.
+- Mounted the access-request review and staff directory screens. An authorized
+  administrator can now invite one person at a time with an assigned role,
+  resend or revoke an invitation, change a user's role, and deactivate or
+  reactivate an account. Deactivation preserves submissions and audit history.
+- Invitations expire after seven days, store only a token hash, and are
+  single-use. The recipient verifies the invited address and sets their own
+  password. Legacy direct account creation through `POST /api/admin/users` is
+  closed; the endpoint returns HTTP 410 and directs administrators to the
+  verified invitation flow.
+- Company email addresses do not confer access. Uninvited applicants must
+  complete email verification and receive administrator approval; enumerators
+  may use personal email providers. The optional staff address list supplied
+  for reference was not imported, used to create accounts, or emailed.
+- The additive Alembic migration is `0020_staff_invitations`. The complete
+  migration chain reached this revision on a disposable SQLite database and
+  created the invitation table. No existing or production database was
+  migrated.
+- Verification: the access, invitation, geofence, and account-lifecycle test
+  module passed (**69 tests, 8 subtests**). Invitation delivery failure is
+  mocked; SMTP credentials, real delivery, PostgreSQL migration, authenticated
+  browser workflow, deployment, and physical-device acceptance remain
+  unverified. One upstream Starlette/AnyIO deprecation warning remains.
+
+## Internal company platform and no-payment-access policy — 20 November 2026
+
+- Confirmed there are no Paystack, Flutterwave, Stripe, checkout, or other
+  payment integrations in the backend/frontend source.
+- Removed plan-based form publishing and monthly submission checks that could
+  return HTTP 402. The user profile no longer exposes the legacy plan label,
+  the settings page no longer displays it, and new organization records use an
+  `internal` model default. The existing database column remains for schema
+  compatibility; no database migration or deletion was performed.
+- Authentication, account approval, roles, project permissions, and security
+  checks remain in force; these are not payment conditions.
+- Added
+  [COMPANY_PLATFORM_HANDOVER_POLICY.md](./COMPANY_PLATFORM_HANDOVER_POLICY.md)
+  covering CMRG account ownership, SimeonJrStudios recognition, optional
+  support terms, estimated operating costs, and the 10,000+ project objective.
+  Updated the scope, hosting-cost comparison, and handover-readiness report.
+- Regression tests prove a legacy Starter workspace can publish a questionnaire
+  above five active forms and accept its 1,001st monthly submission; the user
+  profile omits the tier.
+- Verification: fieldwork/backend regression file **62 passed, 8 subtests
+  passed**; frontend **59 passed** and production build passed. Vite still warns
+  that the largest JavaScript chunk exceeds 500 kB.
+- The 10,000+ project and concurrent-fieldwork objective remains unverified.
+  PostgreSQL load tests, dedicated media storage, off-site backup replication,
+  and production deployment remain outstanding. No service was purchased or
+  activated.
+
 ## Research analytics and reporting increment — 20 November 2026
 
 - Backend full suite: **119 passed, 44 subtests passed**. One upstream
@@ -608,7 +693,7 @@ The root `README.md` currently contains NUL bytes rather than readable Markdown.
 - Configure production SMTP, sender identity, CMRG administrator notification address, and real public HTTPS origin; verify delivery and recovery with the actual provider.
 - Run the new migration and account workflows against a protected PostgreSQL staging copy and rehearse rollback/recovery. The migration smoke test above used disposable SQLite databases only.
 - Offline field incident queueing is not implemented. Reports are intentionally disabled while offline instead of pretending supervisors have been alerted.
-- Supervisor-enumerator chat, call integration, cautions/targeted alerts, and assignment instruction delivery are not implemented end-to-end.
+- Supervisor-enumerator chat, call integration, and cautions/targeted alerts are not implemented end-to-end. Assignment changes now trigger centralized email notifications for verified accounts; full device delivery and real relay delivery remain unverified.
 - The Flutter Web client does not persist respondent drafts. Native drafts now use the encrypted per-user Drift database, but platform key lifecycle, crash recovery, backup behavior, account switching, and physical-device security tests have not been completed. Do not collect sensitive respondent data until these acceptance tests pass.
 - Native Flutter assignment snapshots, pinned questionnaire versions, drafts, and final submissions now use per-user Drift/SQLite3MultipleCiphers databases. Random 256-bit keys are persisted separately through `flutter_secure_storage`; host tests cover ciphertext, reopen, wrong/missing keys, schema upgrade, legacy migration, outbox immutability, retry classification, and acknowledgement cleanup. Device runtime/key lifecycle and encrypted media behavior on physical devices remain unverified.
 - The React PWA now encrypts account-scoped offline respondent data and media at rest after passphrase unlock, but legacy no-owner records/media can remain plaintext and the browser remains vulnerable to same-origin script access while unlocked. Verify migration/restart/offline recovery and shared-device behavior on supported browsers, and complete independent security/privacy review before sensitive collection.
@@ -624,4 +709,54 @@ The root `README.md` currently contains NUL bytes rather than readable Markdown.
 
 ## Required production inputs
 
-Before deploying, configure unique secrets and the real environment values in `.env`, including `PUBLIC_APP_URL`, `CORS_ORIGINS`, `REGISTRATION_ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SENDER`, and provider credentials as applicable. Keep database and backup keys in CMRG-controlled secrets management and recovery escrow. Use a trusted HTTPS proxy; the default web binding remains loopback-only.
+Before deploying, configure unique secrets and the real environment values in `.env`, including `PUBLIC_APP_URL`, `CORS_ORIGINS`, `REGISTRATION_ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_NAME`, and `SMTP_FROM_EMAIL`. Keep database and backup keys in CMRG-controlled secrets management and recovery escrow. Use a trusted HTTPS proxy; the default web binding remains loopback-only.
+
+## Zoho SMTP and country access — 20 November 2026
+
+- The backend now supports the requested Zoho implicit-SSL transport on port
+  465, authenticated SMTP, configurable sender name/address, safe delivery
+  logging, and backward-compatible STARTTLS for Mailpit.
+- Verification, reset, administrator approval, and assignment-change email
+  flows use the central sender. Assignments are retained if notification
+  delivery fails; the API reports notification status without exposing the
+  recipient or SMTP details.
+- SMTP success/failure, auth-required, Mailpit STARTTLS, and log-sanitization
+  tests passed. No Zoho credentials were supplied, and no real messages were
+  sent.
+- Country access now has an additive per-organization policy, Nigeria allow
+  list default, allow/deny modes, administrator UI/API, trusted-proxy header
+  validation, login/HTTP/WebSocket enforcement, audit events, administrator
+  lockout guard, 30-day account exceptions for verified IP-location
+  mismatches, and an operator emergency bypass. Interview GPS/geofencing was
+  not changed.
+- Country-policy defaults remain disabled until an authorized administrator
+  enables them after configuring and verifying the trusted proxy. Migration
+  `0019_country_access_policy` was not applied to any existing database.
+- Targeted backend tests passed (**29 tests, 16 subtests**) and the existing
+  authenticated fieldwork/geofence regression suite passed (**59 tests, 8
+  subtests**); frontend tests
+  passed (**59 tests**) and the production bundle built. The existing bundle
+  size warning remains. See
+  [SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md](./SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md).
+
+## Database and hosting decision — 20 November 2026
+
+- The inspected local backend resolves to SQLite; no managed PostgreSQL provider
+  or production database is configured. The generic Compose file contains a
+  separate local PostgreSQL 16 service, which was not started.
+- Neon Scale PostgreSQL plus the existing app on a DigitalOcean Droplet is the
+  recommended target architecture, not a deployment or production-readiness
+  claim. The detailed comparison and cost assumptions are in
+  [DATABASE_HOSTING_DECISION_2026-11-20.md](./DATABASE_HOSTING_DECISION_2026-11-20.md).
+- Standard `postgresql://` database URLs now normalize to the installed psycopg
+  driver, preserving TLS query parameters; this was verified without a network
+  connection.
+- Before connecting any managed database, separate migrations from application
+  startup, add an external-PostgreSQL Compose path, separate migration and
+  runtime roles, and implement/test off-site encrypted media backups.
+- Verification performed without a DB connection: config/restore tests passed
+  (**10 tests, 16 subtests**); the current Alembic head is
+  `0020_staff_invitations` (verified against a disposable SQLite migration
+  database only). PostgreSQL migrations, restore, real
+  concurrent-load tests, provider provisioning, and authenticated deployment
+  remain unverified.

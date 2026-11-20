@@ -52,11 +52,39 @@ distinct from production.
   certificate, does not publish SMTP, and publishes its message UI on loopback
   only. The UI contains verification and password-reset links and must be
   accessed only by an authorized operator.
-- The generic API image's default command runs Alembic automatically. The
-  isolated Compose service overrides that command, and application services are
-  behind the `application` profile. The documented sequence starts only the
-  staging database, explicitly migrates it after authorization, then starts
-  the application profile.
+- The API image now starts Uvicorn only. The generic local Compose stack has a
+  one-shot `migrate` service that completes before the API starts. The isolated
+  staging Compose service overrides the image command; its runbook explicitly
+  migrates the isolated database before starting the `application` profile.
+- `docker-compose.external-postgres.yml` provides a separate managed/external
+  PostgreSQL path without a database service. It accepts a migration-only
+  `MIGRATION_DATABASE_URL` and a runtime `DATABASE_URL`; configuration has not
+  yet been exercised against a real PostgreSQL server. Copy
+  `.env.external-postgres.example` to the ignored `.env`, fill values only from
+  CMRG-approved secret management, and never commit the populated file.
+- For an authorized staging rehearsal on an isolated host, first validate the
+  populated environment without printing it:
+
+  ```powershell
+  docker compose -f docker-compose.external-postgres.yml --env-file .env config --quiet
+  docker compose -f docker-compose.external-postgres.yml --env-file .env --profile migrate config --quiet
+  ```
+
+  After CMRG provides an empty, isolated PostgreSQL target and approves the
+  test, run the migration job once, inspect its Alembic revision, then start
+  the application services. These commands are instructions, not an
+  authorization to provision a provider, connect a database, or deploy:
+
+  ```powershell
+  docker compose -f docker-compose.external-postgres.yml --env-file .env --profile migrate run --rm migrate
+  docker compose -f docker-compose.external-postgres.yml --env-file .env up -d api web backup
+  ```
+
+  The migration connection must use a dedicated schema-migration identity;
+  API and backup use the runtime connection. The runtime role must be granted
+  the table/sequence access required by the app and backup, without schema
+  ownership or superuser privileges. Prove these grants in disposable
+  PostgreSQL staging before using this path.
 - `.env.staging.isolated.example` is a placeholder-only template for the
   isolated Compose file. Copy it to `.env.staging.isolated`; that secret file
   is ignored by `.gitignore`. Never put real credentials in the example file
@@ -118,9 +146,13 @@ The template's exact variable names are `CMRG_STAGING_RUN_ID`,
 `CMRG_STAGING_BOOTSTRAP_ADMIN_TOKEN`, `CMRG_STAGING_OWNER_EMAIL`,
 `CMRG_STAGING_REGISTRATION_ADMIN_EMAIL`, `CMRG_STAGING_PUBLIC_APP_URL`,
 `CMRG_STAGING_CORS_ORIGINS`, `CMRG_STAGING_SMTP_HOST`,
-`CMRG_STAGING_SMTP_PORT`, `CMRG_STAGING_SMTP_USERNAME`,
-`CMRG_STAGING_SMTP_PASSWORD`, `CMRG_STAGING_SMTP_SENDER`, and
-`CMRG_STAGING_SMTP_STARTTLS`, `CMRG_STAGING_TRUSTED_PROXY_IPS`, and
+`CMRG_STAGING_SMTP_PORT`, `CMRG_STAGING_SMTP_SECURE`,
+`CMRG_STAGING_SMTP_USERNAME`, `CMRG_STAGING_SMTP_PASSWORD`,
+`CMRG_STAGING_SMTP_FROM_NAME`, `CMRG_STAGING_SMTP_FROM_EMAIL`,
+`CMRG_STAGING_SMTP_AUTH_REQUIRED`, `CMRG_STAGING_SMTP_SENDER`,
+`CMRG_STAGING_SMTP_STARTTLS`, `CMRG_STAGING_TRUSTED_PROXY_IPS`,
+`CMRG_STAGING_COUNTRY_CODE_HEADER`,
+`CMRG_STAGING_COUNTRY_ACCESS_EMERGENCY_BYPASS`, and
 `CMRG_STAGING_MAILPIT_WEB_PORT`. Optional
 tuning variables are
 `CMRG_STAGING_DATABASE_POOL_SIZE`, `CMRG_STAGING_DATABASE_MAX_OVERFLOW`,
@@ -156,10 +188,15 @@ If an authorized production relay runs on the Docker host, use the platform's
 host-gateway name only after the deployment administrator has verified that
 route and firewall policy (Docker Desktop commonly provides
 `host.docker.internal`; Linux may require an explicit host-gateway mapping).
-Do not use `localhost`, disable STARTTLS, bypass certificate validation, or
-copy/change existing credentials as a workaround. Keep `SMTP_USERNAME` and
-`SMTP_PASSWORD` in the existing CMRG secret-management process and verify the
+Do not use `localhost`, disable transport encryption, bypass certificate
+validation, or copy/change existing credentials as a workaround. Keep SMTP
+credentials in the existing CMRG secret-management process and verify the
 relay certificate and recipient flow with synthetic accounts before rollout.
+
+Zoho production delivery uses `SMTP_HOST=smtppro.zoho.com`, `SMTP_PORT=465`,
+`SMTP_SECURE=true`, and required authentication through `SMTP_USER` and
+`SMTP_PASSWORD`. See [SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md](./SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md)
+for the complete sender and country-policy configuration.
 
 The API trusts forwarding metadata only from `TRUSTED_PROXY_IPS` (or
 `CMRG_STAGING_TRUSTED_PROXY_IPS` in staging). Set this to the exact proxy IPs
@@ -182,14 +219,14 @@ with STARTTLS, a unique secret key of at least 43 characters, and a valid
 URL-safe base64 backup key for 32 random bytes. The sample values intentionally
 cannot be used for a real deployment.
 
-The API source also calls `Base.metadata.create_all()` and performs legacy
-compatibility `ALTER TABLE` checks while importing `app.main`. The isolated
-Compose command does not run Alembic automatically, but starting the API still
-executes that application startup DDL. Keep the API stopped until the explicit
-Alembic upgrade and schema checks succeed; the staging app role is a
-non-superuser database owner because this legacy startup path needs DDL
-privileges. Removing startup DDL is a separate application change and has not
-been performed in this handover.
+Production-mode API import no longer creates tables or runs compatibility DDL;
+those legacy SQLite bootstrap checks are restricted to non-production local
+development. Alembic remains the explicit schema path. Run it against a new,
+isolated staging database before starting the API and record the revision and
+schema inventory. Do not apply it to an existing CMRG or production database as
+part of this test. The external Compose migration service is designed to use a
+separate migration URL; provision distinct migration and least-privilege
+runtime roles and verify their grants before connecting a real provider.
 
 The staging build contexts now have `.dockerignore` rules excluding environment
 files, secrets, local databases, uploads/backups and generated dependencies.
@@ -329,13 +366,13 @@ docker compose -f $composeFile -f $mailpitComposeFile --project-name $project --
 docker compose -f $composeFile --project-name $project --env-file $envFile --profile application exec -T cmrgdc-staging-api alembic current
 ```
 
-Confirm the reported revision is `0017_project_memberships`, the database
+Confirm the reported revision is `0020_staff_invitations`, the database
 reports ready, `cmrgdc_stage_app` is not a superuser, and all application
-services are healthy. The API command does not run Alembic automatically, but
-its module import runs the legacy schema-creation/compatibility DDL described
-above. Do not start the `application` profile until the explicit migration
-command succeeds. Do not use `docker compose down -v`; named volumes contain
-the staging database, uploads, and backup history.
+services are healthy. The API image no longer runs Alembic automatically, and
+production-mode import no longer creates tables or runs compatibility DDL.
+Do not start the `application` profile until the explicit migration command
+succeeds. Do not use `docker compose down -v`; named volumes contain the
+staging database, uploads, and backup history.
 
 Configure the approved external TLS proxy to the loopback-bound frontend, then
 verify:
@@ -358,20 +395,17 @@ works merely because startup succeeds.
 ## Migration and rollback safety
 
 The checked-in Alembic graph is a single chain from `0001_baseline` through
-`0017_project_memberships` (`0016_questionnaire_draft_approval` and
-`0017_project_memberships` are the latest revisions). Disposable SQLite
-migration checks through `0017` do **not** establish PostgreSQL SQL/DDL
+`0020_staff_invitations`; the current head has been reached on a disposable
+SQLite database. SQLite migration checks do **not** establish PostgreSQL SQL/DDL
 compatibility or migration safety on populated data. Revision `0001_baseline`
 creates the current SQLAlchemy metadata on a fresh database; later revisions
 contain compatibility checks for older schemas. Review both paths during the
 PostgreSQL rehearsal. The actual current revision of any existing CMRG database
 was not inspected and must not be inferred from this source history. The
-isolated test sequence is `0014_location_history_project_boundaries` →
-`0015_human_review_identity` → `0016_questionnaire_draft_approval` →
-`0017_project_memberships`; record the disposable synthetic snapshot's
-`alembic current` before changing it. The `0015`/`0016` table-existence guards
-skip creation if a table already exists and do not repair a partial table;
-inspect its columns/indexes and stop on unexpected schema before proceeding.
+current isolated migration command runs the complete chain to head. Record
+the disposable synthetic database's `alembic current` and inspect the schema
+before accepting the staging run. Revision guards do not repair arbitrary
+partial schemas; stop on unexpected schema before proceeding.
 
 Before each staging release:
 

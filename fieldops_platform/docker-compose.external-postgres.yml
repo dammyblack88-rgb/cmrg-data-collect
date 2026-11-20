@@ -1,0 +1,118 @@
+x-api-environment: &api-environment
+  ENVIRONMENT: production
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the protected .env}
+  OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in the protected .env}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set the real HTTPS PUBLIC_APP_URL}
+  REGISTRATION_ADMIN_EMAIL: ${REGISTRATION_ADMIN_EMAIL:-}
+  BOOTSTRAP_ADMIN_TOKEN: ${BOOTSTRAP_ADMIN_TOKEN:-}
+  DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-5}
+  DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-5}
+  DATABASE_POOL_TIMEOUT_SECONDS: ${DATABASE_POOL_TIMEOUT_SECONDS:-30}
+  DATABASE_REQUIRE_TLS: "true"
+  SMTP_HOST: ${SMTP_HOST:?Set an approved SMTP host}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM_NAME: ${SMTP_FROM_NAME:-CMRG Data Collect}
+  SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:?Set an approved SMTP sender address}
+  SMTP_AUTH_REQUIRED: ${SMTP_AUTH_REQUIRED:-true}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+  TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+  COUNTRY_CODE_HEADER: ${COUNTRY_CODE_HEADER:-CF-IPCountry}
+  COUNTRY_ACCESS_EMERGENCY_BYPASS: ${COUNTRY_ACCESS_EMERGENCY_BYPASS:-false}
+  ALLOW_PUBLIC_WORKSPACE_REGISTRATION: ${ALLOW_PUBLIC_WORKSPACE_REGISTRATION:-false}
+  CORS_ORIGINS: ${CORS_ORIGINS:?Set exact trusted browser origin(s)}
+  GPS_MAX_ACCURACY_METERS: ${GPS_MAX_ACCURACY_METERS:-100}
+  GPS_MAX_AGE_SECONDS: ${GPS_MAX_AGE_SECONDS:-300}
+  UPLOAD_DIR: /app/uploads
+  BACKUP_DIR: /app/backups
+  BACKUP_TEMP_DIR: /app/backup-tmp
+  BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set BACKUP_ENCRYPTION_KEY}
+  ODK_CENTRAL_URL: ${ODK_CENTRAL_URL:-}
+  ODK_CENTRAL_EMAIL: ${ODK_CENTRAL_EMAIL:-}
+  ODK_CENTRAL_PASSWORD: ${ODK_CENTRAL_PASSWORD:-}
+  SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+  TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+  TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+  TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+  AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-12}
+  API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-300}
+
+services:
+  migrate:
+    profiles: ["migrate"]
+    build: ./backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set the restricted MIGRATION_DATABASE_URL}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set the restricted MIGRATION_DATABASE_URL}
+      DATABASE_REQUIRE_TLS: "true"
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+    environment:
+      <<: *api-environment
+      DATABASE_URL: ${DATABASE_URL:?Set the least-privilege runtime DATABASE_URL}
+    tmpfs:
+      - /app/backup-tmp:rw,noexec,nosuid,size=${BACKUP_TEMPFS_SIZE:-2g},mode=0700
+    volumes:
+      - api_uploads:/app/uploads
+      - api_backups:/app/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  backup:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.backup_scheduler"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the least-privilege runtime DATABASE_URL}
+      DATABASE_POOL_SIZE: 1
+      DATABASE_MAX_OVERFLOW: 0
+      UPLOAD_DIR: /app/uploads
+      BACKUP_DIR: /app/backups
+      BACKUP_TEMP_DIR: /app/backup-tmp
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set BACKUP_ENCRYPTION_KEY}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETRY_SECONDS: ${BACKUP_RETRY_SECONDS:-300}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_MAX_AGE_SECONDS: ${BACKUP_MAX_AGE_SECONDS:-172800}
+    tmpfs:
+      - /app/backup-tmp:rw,noexec,nosuid,size=${BACKUP_TEMPFS_SIZE:-2g},mode=0700
+    volumes:
+      - api_uploads:/app/uploads:ro
+      - api_backups:/app/backups
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.backup_scheduler", "--healthcheck"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30m
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${PUBLIC_API_URL:-}
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  api_uploads:
+  api_backups:

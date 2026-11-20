@@ -30,6 +30,8 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app import main
+main.settings.upload_dir = str(_temp_path / "uploads")
+Path(main.settings.upload_dir).mkdir(parents=True, exist_ok=True)
 from app.db import SessionLocal, engine
 from app.backup_crypto import BACKUP_MAGIC, decode_backup_key, decrypt_backup
 from app.backup_restore import restore_encrypted_backup
@@ -1937,6 +1939,88 @@ class GeofenceSubmissionTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_starter_tier_does_not_block_submission_after_legacy_monthly_limit(self):
+        now = datetime.now(timezone.utc)
+        with SessionLocal() as db:
+            organization = db.get(Organization, self.organization_id)
+            organization.plan = "starter"
+            db.add_all([
+                Submission(
+                    organization_id=self.organization_id,
+                    form_id=self.form_id,
+                    enumerator_id=self.user_id,
+                    instance_id=f"legacy-monthly-limit-{index}",
+                    answers={"response": "ok"},
+                    duration_seconds=30,
+                    geofence_verified=True,
+                    quality_flags=[],
+                    submitted_at=now,
+                    review_status="pending",
+                )
+                for index in range(1000)
+            ])
+            db.commit()
+
+        accepted = self.client.post("/api/submissions", json=self._payload())
+
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        with SessionLocal() as db:
+            self.assertEqual(
+                db.query(Submission).filter_by(organization_id=self.organization_id).count(),
+                1001,
+            )
+
+    def test_starter_tier_does_not_block_publishing_above_legacy_form_limit(self):
+        valid_schema = {
+            "schema_version": 1,
+            "fields": [{"name": "answer", "label": "Answer", "type": "text", "required": True}],
+            "groups": [],
+        }
+        with SessionLocal() as db:
+            organization = db.get(Organization, self.organization_id)
+            organization.plan = "starter"
+            db.add_all([
+                Form(
+                    organization_id=self.organization_id,
+                    title=f"Legacy form {index}",
+                    schema=valid_schema,
+                )
+                for index in range(5)
+            ])
+            db.commit()
+
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        try:
+            created = self.client.post(
+                "/api/forms",
+                json={"title": "Additional internal questionnaire", "schema": valid_schema},
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            published = self._publish_questionnaire_draft(created.json()["id"])
+        finally:
+            main.app.dependency_overrides[main.current_user] = self._current_user
+
+        self.assertGreater(published["id"], 0)
+        with SessionLocal() as db:
+            self.assertGreaterEqual(
+                db.query(Form).filter_by(
+                    organization_id=self.organization_id,
+                    active=True,
+                ).count(),
+                7,
+            )
+
+    def test_user_profile_does_not_expose_legacy_subscription_tier(self):
+        with SessionLocal() as db:
+            organization = db.get(Organization, self.organization_id)
+            organization.plan = "starter"
+            db.commit()
+
+        response = self.client.get("/api/me")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("plan", response.json()["organization"])
+
     def test_server_rejects_missing_required_and_unknown_answers_without_saving(self):
         for answers in ({}, {"response": "ok", "not_in_form": "forged"}):
             with self.subTest(answers=answers):
@@ -3176,6 +3260,62 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 
+    def test_deactivating_user_preserves_submission_and_audit_history(self):
+        with SessionLocal() as db:
+            target = db.get(User, self.user_id)
+            original_token_version = target.token_version
+            db.add(Submission(
+                organization_id=self.organization_id,
+                form_id=self.form_id,
+                enumerator_id=self.user_id,
+                instance_id=f"preserved-{uuid.uuid4().hex}",
+                answers={"response": "historical"},
+                duration_seconds=30,
+                geofence_verified=True,
+                quality_flags=[],
+                review_status="pending",
+            ))
+            db.add(AuditLog(
+                organization_id=self.organization_id,
+                actor_id=self.user_id,
+                action="historical.test_event",
+                resource_type="submission",
+                resource_id="preserved",
+                details={},
+            ))
+            db.commit()
+
+        prior_override = main.app.dependency_overrides[main.current_user]
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        try:
+            response = self.client.patch(
+                f"/api/admin/users/{self.user_id}",
+                json={"active": False},
+            )
+        finally:
+            main.app.dependency_overrides[main.current_user] = prior_override
+
+        self.assertEqual(response.status_code, 200, response.text)
+        with SessionLocal() as db:
+            target = db.get(User, self.user_id)
+            self.assertFalse(target.active)
+            self.assertEqual(target.token_version, original_token_version + 1)
+            self.assertEqual(
+                db.query(Submission).filter_by(
+                    organization_id=self.organization_id,
+                    enumerator_id=self.user_id,
+                ).count(),
+                1,
+            )
+            self.assertEqual(
+                db.query(AuditLog).filter_by(
+                    organization_id=self.organization_id,
+                    actor_id=self.user_id,
+                    action="historical.test_event",
+                ).count(),
+                1,
+            )
+
     def test_live_socket_rechecks_account_across_worker_boundaries(self):
         with SessionLocal() as db:
             target = db.get(User, self.user_id)
@@ -3780,6 +3920,210 @@ class GeofenceSubmissionTests(unittest.TestCase):
             verified = self.client.post("/api/auth/access-requests/verify", json={"token": verification_token})
         self.assertEqual(verified.status_code, 200, verified.text)
         return payload, request_id
+
+    def test_admin_invitation_verifies_personal_email_before_creating_user(self):
+        admin_id = self._cmrg_admin_override()
+        email = f"{uuid.uuid4().hex}@gmail.com"
+        payload = {
+            "full_name": "Invited Enumerator",
+            "email": email,
+            "phone": "+2348012345678",
+            "role": "enumerator",
+            "department": "Field Operations",
+        }
+        with patch.object(main, "send_email") as send_message:
+            created = self.client.post("/api/admin/staff-invitations", json=payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(send_message.call_args.args[0], email)
+        self.assertIn("staff_invitation=", send_message.call_args.args[2])
+
+        with SessionLocal() as db:
+            invitation = db.get(main.StaffInvitation, created.json()["id"])
+            self.assertEqual(invitation.status, "pending")
+            self.assertEqual(invitation.role, "enumerator")
+            self.assertIsNone(db.query(User).filter_by(email=email).first())
+
+        invitation_url = next(
+            line for line in send_message.call_args.args[2].splitlines()
+            if "staff_invitation=" in line
+        )
+        invitation_token = parse_qs(urlparse(invitation_url).query)["staff_invitation"][0]
+        accepted = self.client.post(
+            "/api/auth/staff-invitations/accept",
+            json={
+                "token": invitation_token,
+                "password": "StrongPassword!2026",
+                "confirm_password": "StrongPassword!2026",
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["email"], email)
+        replay = self.client.post(
+            "/api/auth/staff-invitations/accept",
+            json={
+                "token": invitation_token,
+                "password": "StrongPassword!2026",
+                "confirm_password": "StrongPassword!2026",
+            },
+        )
+        self.assertEqual(replay.status_code, 400)
+
+        with SessionLocal() as db:
+            account = db.query(User).filter_by(email=email).one()
+            self.assertTrue(account.email_verified)
+            self.assertTrue(account.active)
+            self.assertEqual(account.role, "enumerator")
+            invitation = db.get(main.StaffInvitation, created.json()["id"])
+            self.assertEqual(invitation.status, "accepted")
+            self.assertEqual(invitation.accepted_user_id, account.id)
+            self.assertEqual(
+                db.query(AuditLog).filter(
+                    AuditLog.action.in_(("staff_invitation.created", "staff_invitation.accepted")),
+                ).filter_by(
+                    organization_id=invitation.organization_id,
+                    resource_type="staff_invitation",
+                    resource_id=str(invitation.id),
+                ).count(),
+                2,
+            )
+
+        main.app.dependency_overrides.pop(main.current_user, None)
+        login = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "StrongPassword!2026"},
+        )
+        self.assertEqual(login.status_code, 200, login.text)
+        self.assertEqual(login.json()["user"]["role"], "enumerator")
+        main.app.dependency_overrides[main.current_user] = lambda: self._load_user(admin_id)
+
+    def test_invitation_resend_rotates_token_and_revocation_prevents_acceptance(self):
+        self._cmrg_admin_override()
+        with patch.object(main, "send_email") as send_message:
+            created = self.client.post(
+                "/api/admin/staff-invitations",
+                json={
+                    "full_name": "Invitation Recipient",
+                    "email": f"{uuid.uuid4().hex}@yahoo.com",
+                    "role": "data_analyst",
+                    "department": "Data Processing and Analytics",
+                },
+            )
+        self.assertEqual(created.status_code, 201, created.text)
+        first_url = next(
+            line for line in send_message.call_args.args[2].splitlines()
+            if "staff_invitation=" in line
+        )
+        first_token = parse_qs(urlparse(first_url).query)["staff_invitation"][0]
+        with SessionLocal() as db:
+            invitation = db.get(main.StaffInvitation, created.json()["id"])
+            invitation.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            db.commit()
+        expired = self.client.get("/api/admin/staff-invitations")
+        self.assertEqual(expired.json()["items"][0]["status"], "expired")
+
+        with patch.object(main, "send_email") as resend_message:
+            resent = self.client.post(
+                f"/api/admin/staff-invitations/{created.json()['id']}/resend",
+            )
+        self.assertEqual(resent.status_code, 200, resent.text)
+        second_url = next(
+            line for line in resend_message.call_args.args[2].splitlines()
+            if "staff_invitation=" in line
+        )
+        second_token = parse_qs(urlparse(second_url).query)["staff_invitation"][0]
+        self.assertNotEqual(first_token, second_token)
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/staff-invitations/accept",
+                json={
+                    "token": first_token,
+                    "password": "StrongPassword!2026",
+                    "confirm_password": "StrongPassword!2026",
+                },
+            ).status_code,
+            400,
+        )
+
+        revoked = self.client.delete(f"/api/admin/staff-invitations/{created.json()['id']}")
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/staff-invitations/accept",
+                json={
+                    "token": second_token,
+                    "password": "StrongPassword!2026",
+                    "confirm_password": "StrongPassword!2026",
+                },
+            ).status_code,
+            400,
+        )
+        listed = self.client.get("/api/admin/staff-invitations")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["items"][0]["status"], "revoked")
+
+    def test_company_email_domain_alone_does_not_create_or_approve_an_account(self):
+        email = f"not-invited-{uuid.uuid4().hex}@cmrgltd.com"
+        payload = self._access_request_payload(email=email, confirm_email=email)
+        with patch.object(main, "send_email"):
+            requested = self.client.post("/api/auth/access-requests", json=payload)
+        self.assertEqual(requested.status_code, 201, requested.text)
+        blocked = self.client.post(
+            "/api/auth/login",
+            json={"email": email, "password": payload["password"]},
+        )
+        self.assertEqual(blocked.status_code, 403)
+        with SessionLocal() as db:
+            self.assertIsNone(db.query(User).filter_by(email=email).first())
+            request_row = db.query(main.AccessRequest).filter_by(email=email).one()
+            self.assertEqual(request_row.status, "pending_email")
+            self.assertFalse(request_row.email_verified)
+
+    def test_invitation_delivery_failure_does_not_save_a_pending_invitation(self):
+        admin_id = self._cmrg_admin_override()
+        email = f"{uuid.uuid4().hex}@example.com"
+        organization_id = self._load_user(admin_id).organization_id
+        with SessionLocal() as db:
+            previous_created_audits = db.query(AuditLog).filter_by(
+                organization_id=organization_id,
+                action="staff_invitation.created",
+            ).count()
+        with patch.object(main, "send_email", side_effect=RuntimeError("relay unavailable")):
+            failed = self.client.post(
+                "/api/admin/staff-invitations",
+                json={
+                    "full_name": "Delivery Failure Test",
+                    "email": email,
+                    "role": "supervisor",
+                    "department": "Field Operations",
+                },
+            )
+        self.assertEqual(failed.status_code, 503)
+        with SessionLocal() as db:
+            self.assertIsNone(db.query(main.StaffInvitation).filter_by(email=email).first())
+            self.assertEqual(
+                db.query(AuditLog).filter_by(
+                    organization_id=organization_id,
+                    action="staff_invitation.created",
+                ).count(),
+                previous_created_audits,
+            )
+
+    def test_only_administrators_can_create_staff_invitations(self):
+        response = self.client.post(
+            "/api/admin/staff-invitations",
+            json={
+                "full_name": "Unauthorized Invite",
+                "email": f"{uuid.uuid4().hex}@example.test",
+                "role": "enumerator",
+                "department": "Field Operations",
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    def test_direct_admin_account_creation_is_closed_in_favor_of_verified_invites(self):
+        self._cmrg_admin_override()
+        response = self.client.post("/api/admin/users")
+        self.assertEqual(response.status_code, 410, response.text)
 
     def test_registration_requires_strong_confirmed_fields_and_email_then_waits_for_approval(self):
         payload = self._access_request_payload()

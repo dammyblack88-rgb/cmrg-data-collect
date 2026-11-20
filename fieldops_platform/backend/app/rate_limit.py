@@ -26,7 +26,7 @@ def parse_trusted_proxy_networks(value: str) -> tuple[
     return tuple(networks)
 
 
-def _is_trusted_proxy(
+def is_trusted_proxy_address(
     address: ipaddress.IPv4Address | ipaddress.IPv6Address,
     networks: Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network],
 ) -> bool:
@@ -46,7 +46,7 @@ def rate_limit_client_ip(
         return peer_host
 
     peer_ip = peer.compressed
-    if not _is_trusted_proxy(peer, trusted_proxy_networks):
+    if not is_trusted_proxy_address(peer, trusted_proxy_networks):
         return peer_ip
 
     forwarded_for = request.headers.get("x-forwarded-for", "")
@@ -63,7 +63,7 @@ def rate_limit_client_ip(
 
     current = peer
     for candidate in reversed(chain):
-        if not _is_trusted_proxy(current, trusted_proxy_networks):
+        if not is_trusted_proxy_address(current, trusted_proxy_networks):
             break
         current = candidate
     return current.compressed

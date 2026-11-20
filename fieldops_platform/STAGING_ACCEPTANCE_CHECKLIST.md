@@ -23,7 +23,7 @@ source code or a local build alone is not acceptance evidence.
 - [ ] Compose services are healthy; PostgreSQL is private; HTTPS, CORS, API
       proxying, and WebSocket upgrade are verified.
 - [ ] Alembic migration from an empty staging PostgreSQL database reaches
-      `0017_project_memberships`; deployed schema and application health are
+      `0020_staff_invitations`; deployed schema and application health are
       recorded.
 - [ ] SMTP email verification and password recovery are tested with synthetic
       accounts through the isolated STARTTLS Mailpit sink
