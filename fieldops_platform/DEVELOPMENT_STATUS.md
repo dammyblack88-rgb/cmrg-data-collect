@@ -374,6 +374,14 @@ production.
 - Existing drafts, review/approval, immutable published versions, and assignment version pins remain on their existing paths. No PostgreSQL migration or production data was touched.
 - Still required: independent Java/ODK validation, approved representative CMRG XLSForms, PostgreSQL staging, browser and physical-device workflows, and CMRG UAT. This increment is not a production-readiness declaration.
 
+## Researcher questionnaire studio — implementation increment
+
+- The separate `researcher` workspace role can be assigned only through an authorized staff invitation or administrator-reviewed access request. Researchers can see a minimal project picker and only their own questionnaire drafts; questionnaire approval/publication, project management, submission review, Situation Room monitoring, and administrator routes remain outside that role.
+- `POST /api/questionnaires/ai-generate` accepts bounded research briefs and validates every returned schema with the same questionnaire validator used by the authoring lifecycle. With no provider key it uses a deterministic local template generator and makes no network request. Optional `OPENAI_API_KEY` or `GEMINI_API_KEY` enables provider generation; OpenAI is preferred if both are configured. Configured-provider failures are reported rather than silently replaced by local output.
+- The React Survey Design Studio can load generated schemas into the visual editor, preview them, create/edit drafts, import the supported XLSForm/Excel/CSV subset, attach drafts to workspace projects, and submit authored drafts for independent approval. Import remains a supported-subset importer, not a universal questionnaire-format converter; generated content still requires researcher review.
+- Optional provider keys and model settings are documented in `.env.example`. Research briefs are sent to the configured provider only when a provider key is set; never include respondent personal data in a generation brief.
+- Verification for this increment: backend **193 tests passed**; React **71 tests passed**; Vite production build passed with the existing large-chunk advisory. This is source-level verification only, not authenticated production deployment, provider billing/availability testing, or CMRG acceptance.
+
 ## Project and fieldwork management — latest implementation increment
 
 - React project screens now create, edit name/description/client details/objectives/dates, change project status, manage supervisor/enumerator membership, and display project activity and fieldwork progress. The assignment UI selects only published forms that are unlinked or already attached to the selected project; it can edit targets/deadlines and pause, activate, or complete assignments.

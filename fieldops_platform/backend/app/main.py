@@ -21,9 +21,13 @@ from .config import settings, validate_odk_central_url, validate_private_access_
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
 from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
+from .questionnaire_generation import (
+    QuestionnaireGenerationError,
+    generate_questionnaire_from_brief,
+)
 from .security import hash_password, verify_password, make_token, current_user, require_admin
 from .auth_protection import (
     clear_login_failures,
@@ -455,6 +459,19 @@ def require_supervisor(user: User = Depends(current_user)) -> User:
 def require_project_manager(user: User = Depends(current_user)) -> User:
     if user.role not in ("research_manager", "org_admin", "platform_admin", "super_admin"):
         raise HTTPException(403, "Research project management access required")
+    return user
+
+def require_questionnaire_author(user: User = Depends(current_user)) -> User:
+    if user.role not in ("researcher", "research_manager", "org_admin", "platform_admin", "super_admin"):
+        raise HTTPException(403, "Questionnaire author access required")
+    return user
+
+def require_questionnaire_draft_reader(user: User = Depends(current_user)) -> User:
+    if user.role not in (
+        "researcher", "supervisor", "research_manager", "org_admin",
+        "platform_admin", "super_admin",
+    ):
+        raise HTTPException(403, "Questionnaire draft access required")
     return user
 
 def require_platform_odk_access(user: User = Depends(current_user)) -> User:
@@ -2750,11 +2767,20 @@ def list_projects(offset: int | None = None, page: int | None = None, limit: int
         query = query.filter(Project.id.in_(project_ids))
     total = query.count()
     rows = query.order_by(Project.created_at.desc(), Project.id.desc()).offset(offset).limit(limit).all()
-    return {
-        "items": [
+    if user.role == "researcher":
+        items = [{
+            "id": project.id,
+            "name": project.name,
+            "project_code": project.project_code,
+            "status": project.status,
+        } for project in rows]
+    else:
+        items = [
             _project_response(project, include_client_contact=user.role != "enumerator")
             for project in rows
-        ],
+        ]
+    return {
+        "items": items,
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -2846,7 +2872,7 @@ def export_project_boundary(project_id: int, user: User = Depends(current_user),
     )
 
 @app.post("/api/forms")
-def create_form(data: FormIn, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+def create_form(data: FormIn, user: User = Depends(require_questionnaire_author), db: Session = Depends(get_db)):
     return create_questionnaire_draft(
         QuestionnaireDraftCreateIn(
             title=data.title,
@@ -2865,9 +2891,20 @@ def create_form(data: FormIn, user: User = Depends(require_project_manager), db:
 @app.post("/api/forms/validate")
 def validate_form_schema(
     data: QuestionnaireSchemaValidationIn,
-    user: User = Depends(require_project_manager),
+    user: User = Depends(require_questionnaire_author),
 ):
     return validate_questionnaire_schema(data.schema_data)
+
+@app.post("/api/questionnaires/ai-generate")
+async def ai_generate_questionnaire(
+    data: QuestionnaireAIGenerateIn,
+    user: User = Depends(require_questionnaire_author),
+):
+    try:
+        generated = await generate_questionnaire_from_brief(data.brief, settings)
+    except QuestionnaireGenerationError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return generated
 
 
 @app.get("/api/forms")
@@ -2934,7 +2971,7 @@ def get_questionnaire_draft(draft_id, user, db):
 @app.post("/api/questionnaire-drafts")
 def create_questionnaire_draft(
     data: QuestionnaireDraftCreateIn,
-    user: User = Depends(require_project_manager),
+    user: User = Depends(require_questionnaire_author),
     db: Session = Depends(get_db),
 ):
     validate_questionnaire_for_lifecycle(data.schema_data)
@@ -2968,12 +3005,14 @@ def create_questionnaire_draft(
 
 @app.get("/api/questionnaire-drafts")
 def list_questionnaire_drafts(
-    user: User = Depends(require_questionnaire_reviewer),
+    user: User = Depends(require_questionnaire_draft_reader),
     db: Session = Depends(get_db),
 ):
     query = db.query(QuestionnaireDraft).filter_by(
         organization_id=user.organization_id,
     )
+    if user.role == "researcher":
+        query = query.filter_by(created_by=user.id)
     drafts = query.order_by(
         QuestionnaireDraft.updated_at.desc(), QuestionnaireDraft.id.desc(),
     ).all()
@@ -2983,17 +3022,20 @@ def list_questionnaire_drafts(
 @app.get("/api/questionnaire-drafts/{draft_id}")
 def read_questionnaire_draft(
     draft_id: int,
-    user: User = Depends(require_questionnaire_reviewer),
+    user: User = Depends(require_questionnaire_draft_reader),
     db: Session = Depends(get_db),
 ):
-    return questionnaire_draft_data(get_questionnaire_draft(draft_id, user, db))
+    draft = get_questionnaire_draft(draft_id, user, db)
+    if user.role == "researcher" and draft.created_by != user.id:
+        raise HTTPException(404, "Questionnaire draft not found in this workspace")
+    return questionnaire_draft_data(draft)
 
 
 @app.put("/api/questionnaire-drafts/{draft_id}")
 def update_questionnaire_draft(
     draft_id: int,
     data: QuestionnaireDraftUpdateIn,
-    user: User = Depends(require_project_manager),
+    user: User = Depends(require_questionnaire_author),
     db: Session = Depends(get_db),
 ):
     draft = get_questionnaire_draft(draft_id, user, db)
@@ -3001,13 +3043,20 @@ def update_questionnaire_draft(
         raise HTTPException(403, "Only the draft author can edit this questionnaire")
     if draft.status not in ("draft", "changes_requested"):
         raise HTTPException(409, "Only drafts or drafts returned for changes can be edited")
-    if data.title is None and data.schema_data is None:
+    if data.title is None and data.schema_data is None and "project_id" not in data.model_fields_set:
         raise HTTPException(422, "Provide a questionnaire title or schema to update")
     if data.title is not None:
         draft.title = data.title
     if data.schema_data is not None:
         validate_questionnaire_for_lifecycle(data.schema_data)
         draft.schema = data.schema_data
+    if "project_id" in data.model_fields_set:
+        if data.project_id is not None and not db.query(Project).filter_by(
+            id=data.project_id,
+            organization_id=user.organization_id,
+        ).first():
+            raise HTTPException(404, "Project not found in this workspace")
+        draft.project_id = data.project_id
     draft.status = "draft"
     draft.review_note = ""
     draft.updated_by = user.id
@@ -3024,7 +3073,7 @@ def update_questionnaire_draft(
 @app.post("/api/questionnaire-drafts/{draft_id}/submit")
 def submit_questionnaire_draft(
     draft_id: int,
-    user: User = Depends(require_project_manager),
+    user: User = Depends(require_questionnaire_author),
     db: Session = Depends(get_db),
 ):
     draft = get_questionnaire_draft(draft_id, user, db)
@@ -3409,7 +3458,7 @@ def publish_form_version(
     return questionnaire_draft_data(draft)
 
 @app.post("/api/forms/import")
-async def import_form(file: UploadFile = File(...), project_id: int | None = FormField(default=None), user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+async def import_form(file: UploadFile = File(...), project_id: int | None = FormField(default=None), user: User = Depends(require_questionnaire_author), db: Session = Depends(get_db)):
     original_name = (file.filename or "Questionnaire").replace("\\", "/").rsplit("/", 1)[-1]
     suffix = os.path.splitext(original_name)[1].lower()
     if suffix not in (".xlsx", ".xls", ".csv"): raise HTTPException(400, "Upload an .xlsx, .xls, or .csv file")
@@ -3958,6 +4007,8 @@ def create_assignment(project_id: int, payload: dict, user: User = Depends(requi
 
 @app.get("/api/assignments")
 def list_assignments(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role == "researcher":
+        raise HTTPException(403, "Field assignment access required")
     query = db.query(Assignment).filter_by(organization_id=user.organization_id)
     if user.role == "enumerator": query = query.filter_by(enumerator_id=user.id)
     elif user.role == "supervisor":
@@ -4078,6 +4129,8 @@ def acknowledge_assignment_instructions(
 
 @app.post("/api/submissions")
 async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role == "researcher":
+        raise HTTPException(403, "Researcher accounts cannot submit field interviews")
     form = db.query(Form).filter_by(id=data.form_id, organization_id=user.organization_id, active=True).first()
     if not form: raise HTTPException(404, "Questionnaire not found in this workspace")
     if data.form_version_id is None:
@@ -5358,6 +5411,8 @@ async def create_field_incident(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role == "researcher":
+        raise HTTPException(403, "Researcher accounts cannot create field incidents")
     if user.role == "supervisor" and data.assignment_id is None:
         raise HTTPException(422, "A supervisor incident must be linked to a project assignment")
     if data.assignment_id is not None:
@@ -5408,6 +5463,8 @@ def list_my_field_incidents(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    if user.role == "researcher":
+        raise HTTPException(403, "Field incident access required")
     offset = max(0, offset)
     limit = min(100, max(1, limit))
     query = db.query(FieldIncident).filter_by(
@@ -6006,6 +6063,8 @@ def audit_logs(limit: int = 200, user: User = Depends(require_admin), db: Sessio
 async def upload_media(file: UploadFile = File(...), submission_id: int | None = None,
                        upload_key: str | None = FormField(None, max_length=100),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role == "researcher":
+        raise HTTPException(403, "Researcher accounts cannot upload field media")
     allowed = {"image/jpeg", "image/png", "image/webp", "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/wav",
                "audio/x-wav", "audio/webm", "video/mp4", "video/webm", "video/quicktime", "application/pdf"}
     content_type = (file.content_type or "application/octet-stream").lower()

@@ -13,7 +13,8 @@ const departments = [
 const roles = [
   ['enumerator', 'Enumerator'],
   ['supervisor', 'Supervisor'],
-  ['research_manager', 'Researcher / Research Manager'],
+  ['research_manager', 'Research Manager'],
+  ['researcher', 'Researcher / Survey Author'],
   ['data_analyst', 'Data Analyst'],
   ['situation_room_officer', 'Situation Room Officer'],
   ['org_admin', 'Organization Administrator'],

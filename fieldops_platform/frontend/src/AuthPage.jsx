@@ -8,6 +8,7 @@ const requestedRoles = [
   'Enumerator',
   'Field Supervisor',
   'Research Manager',
+  'Researcher / Survey Author',
   'Data Analyst',
   'Situation Room Officer',
   'Administrator',

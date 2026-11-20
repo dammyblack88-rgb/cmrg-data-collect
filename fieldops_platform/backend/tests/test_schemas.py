@@ -4,7 +4,17 @@ from pathlib import Path
 from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.schemas import LocationIn, LoginIn, RegisterIn, SubmissionIn, FormIn
+from app.schemas import (
+    AccessRequestIn,
+    AccessRequestReviewIn,
+    FormIn,
+    LocationIn,
+    LoginIn,
+    QuestionnaireAIGenerateIn,
+    RegisterIn,
+    StaffInvitationIn,
+    SubmissionIn,
+)
 
 
 class RequestSchemaTests(unittest.TestCase):
@@ -65,6 +75,34 @@ class RequestSchemaTests(unittest.TestCase):
     def test_form_schema_alias_remains_api_compatible(self):
         form = FormIn(title="Sample survey", schema={"fields": []})
         self.assertEqual(form.schema_data, {"fields": []})
+
+    def test_researcher_role_can_be_requested_and_only_assigned_by_workspace_review(self):
+        request = AccessRequestIn(
+            full_name="Survey Researcher",
+            email="researcher@example.com",
+            confirm_email="researcher@example.com",
+            department="Research and Project Management",
+            requested_role="Researcher / Survey Author",
+            password="StrongPass123!",
+            confirm_password="StrongPass123!",
+        )
+        invitation = StaffInvitationIn(
+            full_name="Survey Researcher",
+            email="researcher-invite@example.com",
+            role="researcher",
+            department="Research and Project Management",
+        )
+        review = AccessRequestReviewIn(action="approve", assigned_role="researcher")
+
+        self.assertEqual(request.requested_role, "Researcher / Survey Author")
+        self.assertEqual(invitation.role, "researcher")
+        self.assertEqual(review.assigned_role, "researcher")
+
+    def test_questionnaire_generation_brief_is_trimmed_and_bounded(self):
+        request = QuestionnaireAIGenerateIn(brief="  Create a local household survey  ")
+        self.assertEqual(request.brief, "Create a local household survey")
+        with self.assertRaises(ValidationError):
+            QuestionnaireAIGenerateIn(brief="short")
 
     def test_password_byte_limit_matches_bcrypt_capacity(self):
         RegisterIn(

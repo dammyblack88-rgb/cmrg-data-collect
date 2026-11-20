@@ -37,6 +37,7 @@ from app.db import SessionLocal, engine
 from app.backup_crypto import BACKUP_MAGIC, decode_backup_key, decrypt_backup
 from app.backup_restore import restore_encrypted_backup
 from app.models import AdminAuditLog, Assignment, AuditLog, FieldIncident, Form, FormVersion, IdentityVerification, QuestionnaireDraft, LocationPing, MediaAsset, Organization, Project, ProjectMembership, Submission, User, MessengerMessage
+from app.questionnaire_schema import validate_questionnaire_schema
 from sqlalchemy.engine import URL
 
 
@@ -76,7 +77,15 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 access_code="987654",
                 role="supervisor",
             )
-            db.add_all([user, admin, reviewer])
+            researcher = User(
+                organization_id=organization.id,
+                full_name="Test Researcher",
+                email=f"{uuid.uuid4().hex}@example.test",
+                password_hash="unused",
+                access_code="456789",
+                role="researcher",
+            )
+            db.add_all([user, admin, reviewer, researcher])
             db.flush()
             project = Project(
                 organization_id=organization.id,
@@ -120,6 +129,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.user_id = user.id
             self.admin_id = admin.id
             self.reviewer_id = reviewer.id
+            self.researcher_id = researcher.id
             self.form_id = form.id
             self.project_id = project.id
 
@@ -141,6 +151,10 @@ class GeofenceSubmissionTests(unittest.TestCase):
     def _current_reviewer(self):
         with SessionLocal() as db:
             return db.get(User, self.reviewer_id)
+
+    def _current_researcher(self):
+        with SessionLocal() as db:
+            return db.get(User, self.researcher_id)
 
     def _payload(self, **overrides):
         payload = {
@@ -194,6 +208,105 @@ class GeofenceSubmissionTests(unittest.TestCase):
         )
         self.assertEqual(published.status_code, 200, published.text)
         return published.json()["form"]
+
+    def test_researcher_can_generate_and_submit_own_questionnaires_but_not_review_or_manage(self):
+        previous_openai_key = main.settings.openai_api_key
+        previous_gemini_key = main.settings.gemini_api_key
+        main.settings.openai_api_key = ""
+        main.settings.gemini_api_key = ""
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        try:
+            other_draft = self.client.post(
+                "/api/questionnaire-drafts",
+                json={
+                    "title": "Another author's draft",
+                    "schema": {
+                        "schema_version": 1,
+                        "fields": [{
+                            "name": "other_answer",
+                            "label": "Another answer",
+                            "type": "text",
+                        }],
+                        "groups": [],
+                    },
+                },
+            )
+            self.assertEqual(other_draft.status_code, 200, other_draft.text)
+
+            main.app.dependency_overrides[main.current_user] = self._current_researcher
+            generated = self.client.post(
+                "/api/questionnaires/ai-generate",
+                json={"brief": "Create a household health survey with demographics and GPS"},
+            )
+            self.assertEqual(generated.status_code, 200, generated.text)
+            self.assertEqual(generated.json()["provider"], "local")
+            self.assertTrue(validate_questionnaire_schema(generated.json()["schema"])["valid"])
+
+            created = self.client.post(
+                "/api/questionnaire-drafts",
+                json={
+                    "title": generated.json()["title"],
+                    "project_id": self.project_id,
+                    "schema": generated.json()["schema"],
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            draft_id = created.json()["id"]
+            drafts = self.client.get("/api/questionnaire-drafts")
+            self.assertEqual(drafts.status_code, 200, drafts.text)
+            self.assertEqual([draft["id"] for draft in drafts.json()], [draft_id])
+            self.assertEqual(
+                self.client.get(f"/api/questionnaire-drafts/{other_draft.json()['id']}").status_code,
+                404,
+            )
+            project_list = self.client.get("/api/projects?limit=10")
+            self.assertEqual(project_list.status_code, 200, project_list.text)
+            self.assertEqual(
+                set(project_list.json()["items"][0]),
+                {"id", "name", "project_code", "status"},
+            )
+            detached = self.client.put(
+                f"/api/questionnaire-drafts/{draft_id}",
+                json={"project_id": None},
+            )
+            self.assertEqual(detached.status_code, 200, detached.text)
+            self.assertIsNone(detached.json()["project_id"])
+
+            submitted = self.client.post(f"/api/questionnaire-drafts/{draft_id}/submit")
+            self.assertEqual(submitted.status_code, 200, submitted.text)
+            self.assertEqual(
+                self.client.post(f"/api/questionnaire-drafts/{draft_id}/approve").status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post("/api/projects", json={"name": "Forbidden project"}).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get("/api/assignments").status_code, 403)
+            self.assertEqual(self.client.post("/api/submissions", json=self._payload()).status_code, 403)
+            self.assertEqual(self.client.get("/api/submissions").status_code, 403)
+            self.assertEqual(self.client.get("/api/situation-room").status_code, 403)
+            self.assertEqual(
+                self.client.post(
+                    "/api/situation-room/incidents",
+                    json={"category": "other", "description": "Researcher role guard check"},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get("/api/situation-room/my-incidents").status_code, 403)
+            self.assertEqual(
+                self.client.post(
+                    "/api/media",
+                    files={"file": ("sample.jpg", b"sample", "image/jpeg")},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get("/api/virtual-watch").status_code, 403)
+            self.assertEqual(self.client.get("/api/admin/users").status_code, 403)
+        finally:
+            main.settings.openai_api_key = previous_openai_key
+            main.settings.gemini_api_key = previous_gemini_key
+            main.app.dependency_overrides[main.current_user] = self._current_user
 
     def test_project_details_dates_and_team_members_are_scoped_and_audited(self):
         main.app.dependency_overrides[main.current_user] = self._current_admin
@@ -602,6 +715,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
 
     def test_versioned_schema_diagnostics_and_create_guard(self):
         main.app.dependency_overrides[main.require_project_manager] = self._current_admin
+        main.app.dependency_overrides[main.require_questionnaire_author] = self._current_admin
         valid_schema = {
             "schema_version": 1,
             "fields": [{
@@ -673,6 +787,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             )
 
             main.app.dependency_overrides.pop(main.require_project_manager, None)
+            main.app.dependency_overrides.pop(main.require_questionnaire_author, None)
             denied = self.client.post(
                 "/api/forms/validate",
                 json={"schema": valid_schema},
@@ -680,6 +795,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.assertEqual(denied.status_code, 403, denied.text)
         finally:
             main.app.dependency_overrides.pop(main.require_project_manager, None)
+            main.app.dependency_overrides.pop(main.require_questionnaire_author, None)
 
     def test_project_manager_can_import_questionnaire_into_owned_project(self):
         main.app.dependency_overrides[main.current_user] = self._current_admin
@@ -4938,6 +5054,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
 
     def test_questionnaire_draft_requires_independent_approval_and_rejects_stale_publish(self):
         main.app.dependency_overrides[main.require_project_manager] = self._current_admin
+        main.app.dependency_overrides[main.require_questionnaire_author] = self._current_admin
         main.app.dependency_overrides[main.require_questionnaire_reviewer] = self._current_reviewer
         valid_schema = {
             "schema_version": 1,
@@ -5033,6 +5150,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             main.app.dependency_overrides[main.current_user] = self._current_user
         finally:
             main.app.dependency_overrides.pop(main.require_project_manager, None)
+            main.app.dependency_overrides.pop(main.require_questionnaire_author, None)
             main.app.dependency_overrides.pop(main.require_questionnaire_reviewer, None)
 
     def test_supervisor_reads_exports_and_situation_room_are_project_scoped(self):

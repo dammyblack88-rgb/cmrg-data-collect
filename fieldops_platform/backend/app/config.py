@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     whisper_local_files_only: bool = True
     whisper_cpu_threads: int = Field(default=2, gt=0, le=32)
     whisper_download_root: str | None = None
+    openai_api_key: str = ""
+    openai_questionnaire_model: str = "gpt-4o-mini"
+    gemini_api_key: str = ""
+    gemini_questionnaire_model: str = "gemini-2.0-flash"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

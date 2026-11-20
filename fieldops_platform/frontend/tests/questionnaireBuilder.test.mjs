@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  fromQuestionnaireSchema,
   moveQuestion,
   parseChoiceLines,
   parseChoiceTranslationLines,
@@ -47,6 +48,56 @@ test('ordered builder fields serialize without editor IDs and keep unique names'
       { label: 'Age', type: 'number', name: 'age_2' },
     ],
   );
+});
+
+test('imported questionnaire schemas hydrate into editable sections and preserve logic', () => {
+  const schema = {
+    schema_version: 1,
+    default_language: 'en',
+    fields: [],
+    groups: [{
+      name: 'profile',
+      label: 'Respondent profile',
+      type: 'group',
+      fields: [
+        {
+          name: 'age_years',
+          label: 'Age',
+          type: 'number',
+          required: 'yes',
+          constraint: '. >= 18',
+        },
+        {
+          name: 'health_visit',
+          label: 'Visited a clinic?',
+          type: 'select',
+          required: 'no',
+          choices: [{ label: 'Yes', value: 'yes' }],
+        },
+        {
+          name: 'visit_reason',
+          label: 'Reason for visit',
+          type: 'text',
+          required: false,
+          relevant: "${health_visit} = 'yes'",
+        },
+      ],
+      groups: [],
+    }],
+  };
+
+  const editor = fromQuestionnaireSchema(schema, 'draft-1');
+  const rebuilt = toQuestionnaireSchema(editor.fields, editor.sections, value =>
+    value.toLowerCase().replaceAll(' ', '_'),
+  );
+
+  assert.equal(editor.sections[0].label, 'Respondent profile');
+  assert.equal(editor.fields[0].name, 'age_years');
+  assert.equal(editor.fields[0].required, true);
+  assert.equal(editor.fields[1].required, false);
+  assert.equal(editor.fields[2].relevant, "${health_visit} = 'yes'");
+  assert.equal(rebuilt.groups[0].fields[0].name, 'age_years');
+  assert.equal(rebuilt.groups[0].fields[2].relevant, "${health_visit} = 'yes'");
 });
 
 test('choice lines preserve explicit values and slugify labels without values', () => {

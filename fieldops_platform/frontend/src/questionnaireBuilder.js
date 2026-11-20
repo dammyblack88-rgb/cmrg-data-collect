@@ -21,13 +21,80 @@ export function moveQuestion(questions, fromIndex, toIndex) {
 export function toQuestionnaireFields(builderFields, slugify) {
   const usedNames = new Set();
   return builderFields.map(({ _builderId, ...field }, index) => {
-    const baseName = slugify(field.label) || `question_${index + 1}`;
+    const baseName = field.name || slugify(field.label) || `question_${index + 1}`;
     let name = baseName;
     let suffix = 2;
     while (usedNames.has(name)) name = `${baseName}_${suffix++}`;
     usedNames.add(name);
     return { ...field, name };
   });
+}
+
+export function fromQuestionnaireSchema(schema, idPrefix = 'questionnaire') {
+  if (!schema || !Array.isArray(schema.fields) || !Array.isArray(schema.groups)) {
+    throw new Error('Questionnaire schema must contain fields and groups arrays.');
+  }
+  const fields = [];
+  const sections = [];
+  let fieldIndex = 0;
+  let sectionIndex = 0;
+
+  const visit = (scopeFields, scopeGroups, parentId = '') => {
+    const nodes = [
+      ...scopeFields.map((field, index) => ({
+        kind: 'field',
+        value: field,
+        fallbackOrder: index,
+      })),
+      ...scopeGroups.map((group, index) => ({
+        kind: 'group',
+        value: group,
+        fallbackOrder: index,
+      })),
+    ].sort((left, right) => {
+      const leftOrder = Number.isInteger(left.value?.source_order)
+        ? left.value.source_order
+        : left.fallbackOrder;
+      const rightOrder = Number.isInteger(right.value?.source_order)
+        ? right.value.source_order
+        : right.fallbackOrder;
+      return leftOrder - rightOrder;
+    });
+
+    nodes.forEach(({ kind, value }) => {
+      if (kind === 'field') {
+        const required = value.required;
+        fields.push({
+          ...value,
+          _builderId: `${idPrefix}-question-${fieldIndex++}`,
+          sectionId: parentId,
+          required: required === undefined
+            ? value.type !== 'note'
+            : typeof required === 'string'
+              ? !['no', 'false', '0'].includes(required.trim().toLowerCase())
+              : Boolean(required),
+          choices: Array.isArray(value.choices) ? value.choices.map(choice => ({ ...choice })) : [],
+        });
+        return;
+      }
+
+      const id = `${idPrefix}-section-${sectionIndex++}`;
+      sections.push({
+        id,
+        label: value.label || '',
+        type: value.type || 'group',
+        parentId,
+        relevant: value.relevant || '',
+        required_expression: value.required_expression || '',
+        ...(value.required !== undefined ? { required: value.required } : {}),
+        ...(value.repeat_count !== undefined ? { repeat_count: String(value.repeat_count) } : {}),
+      });
+      visit(value.fields || [], value.groups || [], id);
+    });
+  };
+
+  visit(schema.fields, schema.groups);
+  return { fields, sections };
 }
 
 export function parseChoiceLines(value, slugify) {

@@ -23,6 +23,7 @@ REQUESTED_ROLES = (
     "Enumerator",
     "Field Supervisor",
     "Research Manager",
+    "Researcher / Survey Author",
     "Data Analyst",
     "Situation Room Officer",
     "Administrator",
@@ -32,6 +33,7 @@ ASSIGNABLE_ROLES = (
     "enumerator",
     "supervisor",
     "research_manager",
+    "researcher",
     "situation_room_officer",
     "data_analyst",
     "org_admin",
@@ -133,6 +135,7 @@ class AccessRequestReviewIn(BaseModel):
         "enumerator",
         "supervisor",
         "research_manager",
+        "researcher",
         "situation_room_officer",
         "data_analyst",
         "org_admin",
@@ -156,6 +159,7 @@ class StaffInvitationIn(BaseModel):
         "enumerator",
         "supervisor",
         "research_manager",
+        "researcher",
         "situation_room_officer",
         "data_analyst",
         "org_admin",
@@ -218,6 +222,18 @@ class QuestionnaireSchemaValidationIn(BaseModel):
     schema_data: dict[str, Any] = Field(alias="schema")
 
 
+class QuestionnaireAIGenerateIn(BaseModel):
+    brief: str = Field(min_length=10, max_length=5000)
+
+    @field_validator("brief")
+    @classmethod
+    def brief_must_not_be_blank(cls, brief: str) -> str:
+        brief = brief.strip()
+        if len(brief) < 10:
+            raise ValueError("Research brief must contain at least 10 non-whitespace characters")
+        return brief
+
+
 class FormVersionIn(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -241,6 +257,7 @@ class QuestionnaireDraftUpdateIn(BaseModel):
 
     title: str | None = Field(default=None, min_length=2, max_length=240)
     schema_data: dict[str, Any] | None = Field(default=None, alias="schema")
+    project_id: int | None = Field(default=None, gt=0)
 
 
 class QuestionnaireDraftReviewIn(BaseModel):
