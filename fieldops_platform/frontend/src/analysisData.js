@@ -100,6 +100,61 @@ export function buildAnalysisReport(kind, result, context = {}) {
     };
   }
 
+  if (kind === 'executive') {
+    const statusRows = (Array.isArray(result.review_status_counts)
+      ? result.review_status_counts
+      : []).map(item => [
+      'Review status',
+      String(item.status || 'unknown').replaceAll('_', ' '),
+      countValue(item.count),
+    ]);
+    const qualityRows = (Array.isArray(result.quality_flag_counts)
+      ? result.quality_flag_counts
+      : []).map(item => [
+      'Quality flag',
+      String(item.flag || 'unknown').replaceAll('_', ' '),
+      countValue(item.count),
+    ]);
+    const dailyRows = (Array.isArray(result.review_status_by_day)
+      ? result.review_status_by_day
+      : []).flatMap(day => [
+      ['Daily review status', `${day.date} · pending`, countValue(day.pending)],
+      ['Daily review status', `${day.date} · approved`, countValue(day.approved)],
+      ['Daily review status', `${day.date} · rejected`, countValue(day.rejected)],
+      ['Daily review status', `${day.date} · needs correction`, countValue(day.needs_correction)],
+    ]);
+    return {
+      title: 'CMRG Executive Research Summary',
+      metadata: [
+        `Project: ${result.project_name || context.projectName || 'Unknown project'}`,
+        `Project code: ${result.project_code || 'Not set'}`,
+        `Generated: ${result.generated_at || context.generatedAt || new Date().toISOString()}`,
+        `Review status: ${context.reviewStatus || 'All statuses'}`,
+        `Submitted from: ${context.dateFrom || 'Any date'}`,
+        `Submitted through: ${context.dateTo || 'Any date'}`,
+        result.analysis_method || 'Deterministic local aggregates; no external AI service is used.',
+        'Aggregate analysis only; individual respondent records and identifiers are not included.',
+      ],
+      summary: result.summary_text || 'No narrative summary is available.',
+      head: ['Category', 'Finding', 'Count'],
+      rows: [
+        ['Submissions', 'Total received', countValue(result.submission_count)],
+        ['Field team', 'Enumerators represented', countValue(result.enumerator_count)],
+        ['Review', 'Approved', countValue(result.approved_count)],
+        ['Review', 'Approved percent', `${countValue(result.approved_percent)}%`],
+        ['Duration', 'Average interview seconds', result.average_duration_seconds ?? '—'],
+        ['Audio evidence', 'Attached audio files', countValue(result.audio_attachment_count)],
+        ['Audio QC', 'Correction notes mentioning audio/recording', countValue(result.audio_qc_alert_count)],
+        ['Quality alert', 'Short interviews', countValue(result.short_interview_count)],
+        ['Quality alert', 'Repeated answer patterns', countValue(result.duplicate_pattern_count)],
+        ['Quality alert', 'Geofence verification alerts', countValue(result.geofence_miss_count)],
+        ...statusRows,
+        ...qualityRows,
+        ...dailyRows,
+      ].map(row => row.map(String)),
+    };
+  }
+
   if (kind === 'crosstab') {
     const data = crossTabChartData(result);
     return {
@@ -143,6 +198,10 @@ export function buildAnalysisReport(kind, result, context = {}) {
         ['Mode frequency', result.mode_frequency],
         ['Minimum', result.minimum ?? '—'],
         ['Maximum', result.maximum ?? '—'],
+        ['First quartile (Q1)', result.first_quartile ?? '—'],
+        ['Third quartile (Q3)', result.third_quartile ?? '—'],
+        ['Interquartile range (IQR)', result.interquartile_range ?? '—'],
+        ['Potential outliers (1.5x IQR)', result.potential_outlier_count ?? 0],
         ...histogramChartData(result).map(bin => [
           `Histogram ${bin.label}`,
           bin.count,

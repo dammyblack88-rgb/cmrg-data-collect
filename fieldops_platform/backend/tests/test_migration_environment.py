@@ -46,7 +46,7 @@ class MigrationEnvironmentTests(unittest.TestCase):
                 revision = connection.execute(
                     "SELECT version_num FROM alembic_version"
                 ).fetchone()[0]
-                self.assertEqual(revision, "0020_staff_invitations")
+                self.assertEqual(revision, "0022_messenger_submission_reference")
                 tables = {
                     row[0]
                     for row in connection.execute(

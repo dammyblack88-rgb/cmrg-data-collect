@@ -78,7 +78,9 @@ export default function ExportCenter({ api, download, setError }) {
         Download workspace-authorized submissions as CSV, Excel, JSON, GeoJSON
         or XML. Date filters use inclusive UTC calendar dates. Respondent
         answers may contain sensitive data; store exports only in approved
-        locations.
+        locations. Download a questionnaire codebook for variable labels and
+        coded choice values; numeric analysis reports flag potential outliers
+        without modifying source responses.
       </p>
       <div className="builder-controls">
         <label>

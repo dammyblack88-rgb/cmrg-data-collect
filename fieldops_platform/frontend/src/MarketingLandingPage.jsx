@@ -17,6 +17,30 @@ const capabilities = [
   ['Research exports', 'Review and export submitted responses for your analysis process.'],
 ];
 
+const departments = [
+  [
+    '01',
+    'Executive Leadership & Strategy',
+    'Guiding market and social research excellence across Nigeria and West Africa.',
+    'RC378525',
+  ],
+  [
+    '02',
+    'Quantitative & Qualitative Research Division',
+    'End-to-end survey design, consumer insights, health, NGO, and youth marketing studies.',
+  ],
+  [
+    '03',
+    'Field Operations & National Enumerator Network',
+    'Nationwide field execution across all 36 States + FCT with real-time GPS verification and geofencing.',
+  ],
+  [
+    '04',
+    'Data Processing, Quality Control & Analytics',
+    'Real-time validation, audio/evidence auditing, statistical modeling, and executive reporting.',
+  ],
+];
+
 export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
   return (
     <div className="marketing-site">
@@ -31,7 +55,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
         <nav className="site-nav" aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#platform">Platform</a>
-          <a href="#research-teams">For research teams</a>
+          <a href="#departments">Our departments</a>
         </nav>
         <div className="site-actions">
           <button className="site-login" onClick={onLogin}>Sign in</button>
@@ -96,6 +120,28 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
                 <span className="capability-number">0{index + 1}</span>
                 <h3>{title}</h3>
                 <p>{description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="departments-section" id="departments" aria-labelledby="departments-title">
+          <div className="section-heading">
+            <div>
+              <p className="site-eyebrow">CMRG LTD.</p>
+              <h2 id="departments-title">Four teams. One research mission.</h2>
+            </div>
+            <p>Research, field operations and data quality working together across Nigeria and West Africa.</p>
+          </div>
+          <div className="department-grid">
+            {departments.map(([number, title, description, registration]) => (
+              <article className="department-card" key={number}>
+                <span className="department-number">{number}</span>
+                <h3>{title}</h3>
+                <p>{description}</p>
+                {registration && (
+                  <small className="department-registration">Company registration · {registration}</small>
+                )}
               </article>
             ))}
           </div>

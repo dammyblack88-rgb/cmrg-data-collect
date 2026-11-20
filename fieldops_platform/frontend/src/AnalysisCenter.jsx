@@ -32,12 +32,14 @@ export default function AnalysisCenter({ api, setError }) {
   const [numericResult, setNumericResult] = useState(null);
   const [relationshipResult, setRelationshipResult] = useState(null);
   const [geographicResult, setGeographicResult] = useState(null);
+  const [executiveSummary, setExecutiveSummary] = useState(null);
   const [frequencyChartType, setFrequencyChartType] = useState('bar');
   const [crossTabChartType, setCrossTabChartType] = useState('table');
   const [loading, setLoading] = useState(true);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [loadingMoreProjects, setLoadingMoreProjects] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [summarizing, setSummarizing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -115,6 +117,29 @@ export default function AnalysisCenter({ api, setError }) {
       setError(`Could not load more projects: ${error.message}`);
     } finally {
       setLoadingMoreProjects(false);
+    }
+  };
+
+  const runExecutiveSummary = async () => {
+    if (!projectId) return;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError('Analysis start date must not be after end date.');
+      return;
+    }
+    const query = new URLSearchParams({ project_id: projectId });
+    if (reviewStatus) query.set('review_status', reviewStatus);
+    if (dateFrom) query.set('date_from', dateFrom);
+    if (dateTo) query.set('date_to', dateTo);
+    setSummarizing(true);
+    setExecutiveSummary(null);
+    try {
+      setExecutiveSummary(
+        await apiRef.current(`/api/analysis/executive-summary?${query.toString()}`),
+      );
+    } catch (error) {
+      setError(`Could not generate the executive summary: ${error.message}`);
+    } finally {
+      setSummarizing(false);
     }
   };
 
@@ -274,8 +299,12 @@ export default function AnalysisCenter({ api, setError }) {
         import('jspdf-autotable'),
       ]);
       const document = new jsPDF({ orientation: kind === 'crosstab' ? 'landscape' : 'portrait' });
+      document.setTextColor(200, 16, 46);
+      document.setFontSize(8);
+      document.text('CMRG LTD.  |  RESEARCH & FIELD OPERATIONS', 14, 11);
+      document.setTextColor(25, 25, 28);
       document.setFontSize(16);
-      document.text(report.title, 14, 18);
+      document.text(report.title, 14, 20);
       document.setFontSize(9);
       let y = 27;
       report.metadata.forEach(line => {
@@ -290,10 +319,12 @@ export default function AnalysisCenter({ api, setError }) {
         head: [report.head],
         body: report.rows,
         styles: { fontSize: 8, cellPadding: 2 },
-        headStyles: { fillColor: [36, 87, 166] },
+        headStyles: { fillColor: [200, 16, 46] },
       });
-      const reportVersion = versionId === '0' ? 'legacy' : versionId;
-      document.save(`cmrg-analysis-${kind}-v${reportVersion}.pdf`);
+      const reportScope = kind === 'executive'
+        ? `project-${data.project_id}`
+        : `v${versionId === '0' ? 'legacy' : versionId}`;
+      document.save(`cmrg-analysis-${kind}-${reportScope}.pdf`);
     } catch (error) {
       setError(`Could not create aggregate PDF report: ${error.message}`);
     }
@@ -315,7 +346,10 @@ export default function AnalysisCenter({ api, setError }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `cmrg-analysis-${kind}-v${versionId === '0' ? 'legacy' : versionId}.csv`;
+      const reportScope = kind === 'executive'
+        ? `project-${data.project_id}`
+        : `v${versionId === '0' ? 'legacy' : versionId}`;
+      link.download = `cmrg-analysis-${kind}-${reportScope}.csv`;
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
@@ -331,7 +365,8 @@ export default function AnalysisCenter({ api, setError }) {
         Version-separated frequency distributions, cross-tabs, numeric summaries,
         histograms and privacy-preserving numeric relationships use stored
         submissions and server-side project, review and date filters. Open-text
-        statistics and inferential tests are not yet available.
+        statistics and inferential tests are not yet available. The project
+        summary is deterministic local analysis, not a generative AI service.
       </p>
       <div className="builder-controls">
         <label>
@@ -352,6 +387,7 @@ export default function AnalysisCenter({ api, setError }) {
               setNumericResult(null);
               setRelationshipResult(null);
               setGeographicResult(null);
+              setExecutiveSummary(null);
             }}
             disabled={loading}
           >
@@ -418,7 +454,7 @@ export default function AnalysisCenter({ api, setError }) {
           </select>
         </label>
         <label>
-          Choice question
+          Choice question (for example, State/Region)
           <select
             value={question}
             onChange={event => {
@@ -443,6 +479,7 @@ export default function AnalysisCenter({ api, setError }) {
             setCrossTabResult(null);
             setNumericResult(null);
             setRelationshipResult(null);
+            setExecutiveSummary(null);
           }}>
             <option value="">All statuses</option>
             <option value="pending">Pending</option>
@@ -459,6 +496,7 @@ export default function AnalysisCenter({ api, setError }) {
             setCrossTabResult(null);
             setNumericResult(null);
             setRelationshipResult(null);
+            setExecutiveSummary(null);
           }} />
         </label>
         <label>
@@ -469,6 +507,7 @@ export default function AnalysisCenter({ api, setError }) {
             setCrossTabResult(null);
             setNumericResult(null);
             setRelationshipResult(null);
+            setExecutiveSummary(null);
           }} />
         </label>
       </div>
@@ -481,6 +520,76 @@ export default function AnalysisCenter({ api, setError }) {
           {loadingMoreProjects ? 'Loading projects…' : 'Load more projects'}
         </button>
       )}
+      <div className="analysis-results" aria-labelledby="executive-summary-title">
+        <h4 id="executive-summary-title">Local executive research summary</h4>
+        <p className="muted">
+          Summarizes authorized project submissions and existing server quality
+          flags. Audio alerts are based on supervisor correction notes; audio
+          files are reviewed in the submission media player, not automatically
+          classified.
+        </p>
+        <button
+          className="secondary"
+          onClick={runExecutiveSummary}
+          disabled={!projectId || loading || analyzing || summarizing}
+        >
+          {summarizing ? 'Generating summary…' : 'Generate project summary'}
+        </button>
+        {!projectId && <p className="muted">Choose a research project to generate its summary.</p>}
+        {executiveSummary && (
+          <div aria-live="polite">
+            <h4>{executiveSummary.project_name}</h4>
+            <p>{executiveSummary.summary_text}</p>
+            <p className="muted">
+              {executiveSummary.analysis_method} Generated {new Date(executiveSummary.generated_at).toLocaleString()}.
+            </p>
+            <div className="builder-controls">
+              <p><strong>{executiveSummary.submission_count}</strong> submissions</p>
+              <p><strong>{executiveSummary.enumerator_count}</strong> enumerators</p>
+              <p><strong>{executiveSummary.approved_percent}%</strong> approved</p>
+              <p><strong>{executiveSummary.average_duration_seconds ?? '—'}</strong> average seconds</p>
+              <p><strong>{executiveSummary.audio_attachment_count}</strong> audio attachments</p>
+              <p><strong>{executiveSummary.audio_qc_alert_count}</strong> audio-related correction notes</p>
+            </div>
+            <ul>
+              {executiveSummary.findings.map((finding, index) => (
+                <li key={`${index}-${finding}`}>{finding}</li>
+              ))}
+            </ul>
+            <h5>Daily review-status cross-tabulation (UTC, last 14 days)</h5>
+            <div style={{ overflowX: 'auto' }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Pending</th>
+                    <th>Approved</th>
+                    <th>Rejected</th>
+                    <th>Needs correction</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {executiveSummary.review_status_by_day.map(day => (
+                    <tr key={day.date}>
+                      <td>{day.date}</td>
+                      <td>{day.pending}</td>
+                      <td>{day.approved}</td>
+                      <td>{day.rejected}</td>
+                      <td>{day.needs_correction}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button className="secondary" onClick={() => downloadPdf('executive', executiveSummary)}>
+              Download CMRG Executive PDF
+            </button>
+            <button className="secondary" onClick={() => downloadCsv('executive', executiveSummary)}>
+              Download executive CSV summary
+            </button>
+          </div>
+        )}
+      </div>
       {questions.length === 0 && formId && (
         <p className="muted">This questionnaire has no supported choice questions.</p>
       )}
@@ -710,6 +819,13 @@ export default function AnalysisCenter({ api, setError }) {
               <tbody>
                 <tr><th scope="row">Mean</th><td>{numericResult.mean ?? '—'}</td></tr>
                 <tr><th scope="row">Median</th><td>{numericResult.median ?? '—'}</td></tr>
+                <tr><th scope="row">First quartile (Q1)</th><td>{numericResult.first_quartile ?? '—'}</td></tr>
+                <tr><th scope="row">Third quartile (Q3)</th><td>{numericResult.third_quartile ?? '—'}</td></tr>
+                <tr><th scope="row">Interquartile range (IQR)</th><td>{numericResult.interquartile_range ?? '—'}</td></tr>
+                <tr>
+                  <th scope="row">Potential outliers (1.5x IQR)</th>
+                  <td>{numericResult.potential_outlier_count ?? 0}</td>
+                </tr>
                 <tr>
                   <th scope="row">Mode</th>
                   <td>{numericResult.mode_tied ? 'Multiple modes (tied)' : numericResult.mode ?? '—'}</td>
@@ -720,6 +836,10 @@ export default function AnalysisCenter({ api, setError }) {
               </tbody>
             </table>
           </div>
+          <p className="muted">
+            Potential outliers are review candidates using the 1.5x IQR rule;
+            source responses are never changed or removed.
+          </p>
           <NumericHistogram result={numericResult} />
           <button className="secondary" onClick={() => downloadPdf('numeric', numericResult)}>
             Download aggregate PDF report

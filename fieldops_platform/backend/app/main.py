@@ -5924,6 +5924,214 @@ def _spreadsheet_safe_cell(value):
         return "'" + value
     return value
 
+@app.get("/api/analysis/executive-summary")
+def analyze_executive_summary(
+    project_id: int,
+    review_status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user: User = Depends(require_data_access),
+    db: Session = Depends(get_db),
+):
+    allowed_review_statuses = {"pending", "approved", "rejected", "needs_correction"}
+    if review_status is not None and review_status not in allowed_review_statuses:
+        raise HTTPException(422, "Invalid review status filter")
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(422, "Start date must not be after end date")
+
+    project = db.query(Project).filter_by(
+        id=project_id,
+        organization_id=user.organization_id,
+    ).first()
+    if project is None or not _project_data_access(project, user, db):
+        raise HTTPException(404, "Project not found")
+
+    project_form_ids = db.query(Form.id).filter_by(
+        organization_id=user.organization_id,
+        project_id=project.id,
+    )
+    project_assignment_ids = db.query(Assignment.id).filter_by(
+        organization_id=user.organization_id,
+        project_id=project.id,
+    )
+    query = db.query(Submission).filter(
+        Submission.organization_id == user.organization_id,
+        or_(
+            Submission.form_id.in_(project_form_ids),
+            Submission.assignment_id.in_(project_assignment_ids),
+        ),
+    )
+    query = scope_submission_query(query, user, db)
+    if review_status is not None:
+        query = query.filter(Submission.review_status == review_status)
+    if date_from is not None:
+        query = query.filter(
+            Submission.submitted_at
+            >= datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc)
+        )
+    if date_to is not None:
+        try:
+            end_exclusive = date_to + timedelta(days=1)
+        except OverflowError as exc:
+            raise HTTPException(422, "End date is outside the supported range") from exc
+        query = query.filter(
+            Submission.submitted_at
+            < datetime.combine(end_exclusive, datetime.min.time(), tzinfo=timezone.utc)
+        )
+
+    statuses = ("pending", "approved", "rejected", "needs_correction")
+    review_counts = {}
+    quality_counts = {}
+    enumerator_ids = set()
+    duration_total = 0
+    duration_count = 0
+    short_interview_count = 0
+    duplicate_pattern_count = 0
+    geofence_miss_count = 0
+    audio_qc_alert_count = 0
+    submission_count = 0
+    now = datetime.now(timezone.utc)
+    start_day = now.date() - timedelta(days=13)
+    daily_counts = {
+        (start_day + timedelta(days=offset)).isoformat(): {
+            status: 0 for status in statuses
+        }
+        for offset in range(14)
+    }
+
+    for submission in query.order_by(Submission.id.asc()).yield_per(500):
+        submission_count += 1
+        enumerator_ids.add(submission.enumerator_id)
+        status = submission.review_status or "pending"
+        review_counts[status] = review_counts.get(status, 0) + 1
+        submitted_at = submission.submitted_at
+        if submitted_at is not None:
+            submitted_at = (
+                submitted_at.replace(tzinfo=timezone.utc)
+                if submitted_at.tzinfo is None
+                else submitted_at.astimezone(timezone.utc)
+            )
+            day = submitted_at.date().isoformat()
+            if day in daily_counts and status in statuses:
+                daily_counts[day][status] += 1
+
+        duration = submission.duration_seconds
+        if isinstance(duration, (int, float)) and duration >= 0:
+            duration_total += duration
+            duration_count += 1
+
+        raw_flags = submission.quality_flags
+        flags = {
+            flag for flag in raw_flags
+            if isinstance(flag, str) and flag
+        } if isinstance(raw_flags, list) else set()
+        for flag in flags:
+            quality_counts[flag] = quality_counts.get(flag, 0) + 1
+        short_interview_count += "short_interview_duration" in flags
+        duplicate_pattern_count += "repeated_answer_pattern" in flags
+        geofence_miss_count += (
+            not submission.geofence_verified
+            or any("geofence" in flag and flag != "geofence_verified" for flag in flags)
+        )
+        review_note = (submission.review_note or "").casefold()
+        audio_qc_alert_count += (
+            status == "needs_correction"
+            and ("audio" in review_note or "recording" in review_note)
+        )
+
+    scoped_submission_ids = query.with_entities(Submission.id).subquery()
+    audio_attachment_count = db.query(func.count(MediaAsset.id)).join(
+        scoped_submission_ids,
+        MediaAsset.submission_id == scoped_submission_ids.c.id,
+    ).filter(
+        MediaAsset.organization_id == user.organization_id,
+        func.lower(MediaAsset.content_type).like("audio/%"),
+    ).scalar() or 0
+
+    approved_count = review_counts.get("approved", 0)
+    approved_percent = (
+        round(approved_count * 100 / submission_count, 1)
+        if submission_count
+        else 0
+    )
+    average_duration = (
+        round(duration_total / duration_count, 1)
+        if duration_count
+        else None
+    )
+    summary_text = (
+        f"{submission_count} submission(s) were received from "
+        f"{len(enumerator_ids)} enumerator(s); {approved_count} are approved "
+        f"({approved_percent}% of the filtered total)."
+    )
+    findings = []
+    if short_interview_count:
+        findings.append(
+            f"{short_interview_count} interview(s) have a short-duration quality flag."
+        )
+    if duplicate_pattern_count:
+        findings.append(
+            f"{duplicate_pattern_count} submission(s) have a repeated-answer-pattern flag."
+        )
+    if geofence_miss_count:
+        findings.append(
+            f"{geofence_miss_count} submission(s) have a geofence verification alert."
+        )
+    if audio_qc_alert_count:
+        findings.append(
+            f"{audio_qc_alert_count} correction request(s) mention audio or recording quality."
+        )
+    if not submission_count:
+        summary_text = "No submissions match this project and the selected filters."
+    if not findings:
+        findings = ["No server-generated quality or audio-QC alerts were recorded for the selected filters."]
+
+    write_audit(
+        db, user, "analysis.executive_summary.generated", "project", project.id,
+        {
+            "review_status": review_status,
+            "date_from": date_from.isoformat() if date_from else None,
+            "date_to": date_to.isoformat() if date_to else None,
+            "submission_count": submission_count,
+        },
+    )
+    db.commit()
+    return {
+        "project_id": project.id,
+        "project_name": project.name,
+        "project_code": project.project_code,
+        "generated_at": now.isoformat(),
+        "submission_count": submission_count,
+        "enumerator_count": len(enumerator_ids),
+        "approved_count": approved_count,
+        "approved_percent": approved_percent,
+        "average_duration_seconds": average_duration,
+        "audio_attachment_count": int(audio_attachment_count),
+        "audio_qc_alert_count": audio_qc_alert_count,
+        "short_interview_count": short_interview_count,
+        "duplicate_pattern_count": duplicate_pattern_count,
+        "geofence_miss_count": geofence_miss_count,
+        "review_status_counts": [
+            {"status": status, "count": count}
+            for status, count in sorted(review_counts.items())
+        ],
+        "quality_flag_counts": [
+            {"flag": flag, "count": count}
+            for flag, count in sorted(
+                quality_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        ],
+        "review_status_by_day": [
+            {"date": day, **counts}
+            for day, counts in sorted(daily_counts.items())
+        ],
+        "findings": findings,
+        "summary_text": summary_text,
+        "metrics_source": "stored project submissions, review notes, media metadata, and server-generated quality flags",
+        "analysis_method": "Deterministic local aggregates; no external AI service is used.",
+    }
+
 @app.get("/api/analysis/frequency")
 def analyze_frequency(
     form_id: int,
@@ -6255,6 +6463,24 @@ def analyze_numeric_summary(
         raise HTTPException(422, "Numeric summary exceeds the supported range.")
     minimum = min(values) if values else None
     maximum = max(values) if values else None
+    first_quartile = None
+    third_quartile = None
+    iqr = None
+    outlier_count = 0
+    if len(values) >= 2:
+        quartiles = statistics.quantiles(
+            sorted(values),
+            n=4,
+            method="inclusive",
+        )
+        first_quartile, third_quartile = quartiles[0], quartiles[2]
+        iqr = third_quartile - first_quartile
+        lower_fence = first_quartile - 1.5 * iqr
+        upper_fence = third_quartile + 1.5 * iqr
+        outlier_count = sum(
+            value < lower_fence or value > upper_fence
+            for value in values
+        )
     histogram = []
     if values:
         span = maximum - minimum
@@ -6302,6 +6528,11 @@ def analyze_numeric_summary(
         "mode_frequency": highest_frequency,
         "minimum": minimum,
         "maximum": maximum,
+        "first_quartile": first_quartile,
+        "third_quartile": third_quartile,
+        "interquartile_range": iqr,
+        "potential_outlier_count": outlier_count,
+        "outlier_method": "1.5x IQR fences; records are not modified",
         "histogram_bins": histogram,
     }
     write_audit(
@@ -6610,6 +6841,8 @@ def export_xlsx(
     db: Session = Depends(get_db),
 ):
     import pandas as pd
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
 
     rows = export_rows(
         user, db, project_id, form_id, review_status, date_from, date_to,
@@ -6617,6 +6850,25 @@ def export_xlsx(
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         export_dataframe(rows).to_excel(writer, index=False, sheet_name="Submissions")
+        worksheet = writer.sheets["Submissions"]
+        worksheet.freeze_panes = "A2"
+        if worksheet.max_row and worksheet.max_column:
+            worksheet.auto_filter.ref = worksheet.dimensions
+            for cell in worksheet[1]:
+                cell.fill = PatternFill("solid", fgColor="C8102E")
+                cell.font = Font(color="FFFFFF", bold=True)
+            sample_last_row = min(worksheet.max_row, 51)
+            for column_index in range(1, worksheet.max_column + 1):
+                max_length = max(
+                    (
+                        len(str(worksheet.cell(row=row_index, column=column_index).value or ""))
+                        for row_index in range(1, sample_last_row + 1)
+                    ),
+                    default=0,
+                )
+                worksheet.column_dimensions[
+                    get_column_letter(column_index)
+                ].width = min(max(max_length + 2, 12), 48)
     audit_submission_export(
         db, user, "xlsx", project_id, form_id, review_status, date_from, date_to, len(rows),
     )

@@ -1702,6 +1702,153 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertTrue(small_cohort.json()["privacy_suppressed"])
         self.assertEqual(small_cohort.json()["points"], [])
 
+    def test_project_executive_summary_reports_aggregate_quality_and_daily_cross_tab(self):
+        with SessionLocal() as db:
+            project = Project(
+                organization_id=self.organization_id,
+                project_code=f"summary-{uuid.uuid4().hex[:8]}",
+                name="Executive summary study",
+                created_by=self.admin_id,
+            )
+            other_project = Project(
+                organization_id=self.organization_id,
+                project_code=f"other-{uuid.uuid4().hex[:8]}",
+                name="Other study",
+                created_by=self.admin_id,
+            )
+            db.add_all([project, other_project])
+            db.flush()
+            form = Form(
+                organization_id=self.organization_id,
+                title="Summary questionnaire",
+                schema={"fields": [], "groups": []},
+                project_id=project.id,
+            )
+            other_form = Form(
+                organization_id=self.organization_id,
+                title="Other questionnaire",
+                schema={"fields": [], "groups": []},
+                project_id=other_project.id,
+            )
+            db.add_all([form, other_form])
+            db.flush()
+            received_at = datetime.now(timezone.utc)
+            flagged = Submission(
+                organization_id=self.organization_id,
+                form_id=form.id,
+                enumerator_id=self.user_id,
+                instance_id=str(uuid.uuid4()),
+                answers={"response": "synthetic"},
+                duration_seconds=5,
+                geofence_verified=False,
+                quality_flags=["short_interview_duration", "repeated_answer_pattern"],
+                review_status="approved",
+                submitted_at=received_at,
+            )
+            audio_review = Submission(
+                organization_id=self.organization_id,
+                form_id=form.id,
+                enumerator_id=self.user_id,
+                instance_id=str(uuid.uuid4()),
+                answers={"response": "synthetic"},
+                duration_seconds=60,
+                geofence_verified=True,
+                quality_flags=[],
+                review_status="needs_correction",
+                review_note="Audio recording is unclear; please redo the interview.",
+                submitted_at=received_at,
+            )
+            other_submission = Submission(
+                organization_id=self.organization_id,
+                form_id=other_form.id,
+                enumerator_id=self.user_id,
+                instance_id=str(uuid.uuid4()),
+                answers={"response": "outside project"},
+                duration_seconds=45,
+                geofence_verified=True,
+                quality_flags=[],
+                review_status="approved",
+                submitted_at=received_at,
+            )
+            db.add_all([flagged, audio_review, other_submission])
+            db.flush()
+            db.add(MediaAsset(
+                organization_id=self.organization_id,
+                submission_id=audio_review.id,
+                uploader_id=self.user_id,
+                upload_key=str(uuid.uuid4()),
+                original_name="interview-audio.webm",
+                stored_name=f"{uuid.uuid4().hex}.webm",
+                content_type="audio/webm",
+                size_bytes=128,
+                sha256="a" * 64,
+            ))
+            db.commit()
+            project_id = project.id
+
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        response = self.client.get(
+            "/api/analysis/executive-summary",
+            params={"project_id": project_id},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["submission_count"], 2)
+        self.assertEqual(result["enumerator_count"], 1)
+        self.assertEqual(result["approved_count"], 1)
+        self.assertEqual(result["short_interview_count"], 1)
+        self.assertEqual(result["duplicate_pattern_count"], 1)
+        self.assertEqual(result["geofence_miss_count"], 1)
+        self.assertEqual(result["audio_attachment_count"], 1)
+        self.assertEqual(result["audio_qc_alert_count"], 1)
+        self.assertEqual(result["review_status_counts"], [
+            {"status": "approved", "count": 1},
+            {"status": "needs_correction", "count": 1},
+        ])
+        today = datetime.now(timezone.utc).date().isoformat()
+        today_row = next(row for row in result["review_status_by_day"] if row["date"] == today)
+        self.assertEqual(today_row["approved"], 1)
+        self.assertEqual(today_row["needs_correction"], 1)
+        self.assertNotIn("answers", result)
+        self.assertNotIn("instance_id", result)
+        self.assertIn("Deterministic local aggregates", result["analysis_method"])
+
+    def test_numeric_summary_flags_iqr_outliers_without_changing_answers(self):
+        with SessionLocal() as db:
+            form = db.get(Form, self.form_id)
+            form.schema = {
+                "fields": [{"name": "score", "label": "Score", "type": "number"}],
+                "groups": [],
+            }
+            values = list(range(1, 11)) + [1000]
+            for value in values:
+                db.add(Submission(
+                    organization_id=self.organization_id,
+                    form_id=form.id,
+                    enumerator_id=self.user_id,
+                    instance_id=str(uuid.uuid4()),
+                    answers={"score": value},
+                    duration_seconds=30,
+                    review_status="approved",
+                    submitted_at=datetime.now(timezone.utc),
+                ))
+            db.commit()
+
+        main.app.dependency_overrides[main.current_user] = self._current_admin
+        response = self.client.get(
+            "/api/analysis/numeric-summary",
+            params={
+                "form_id": self.form_id,
+                "version_id": 0,
+                "question": "score",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["potential_outlier_count"], 1)
+        self.assertEqual(result["outlier_method"], "1.5x IQR fences; records are not modified")
+        self.assertEqual(result["answered_count"], len(values))
+
     def test_codebook_export_includes_versioned_nested_question_metadata(self):
         forbidden = self.client.get(f"/api/forms/{self.form_id}/codebook.json")
         self.assertEqual(forbidden.status_code, 403)
@@ -3830,6 +3977,17 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.assertIn("submission_id", empty_export.text.splitlines()[0])
             excel_response = self.client.get("/api/submissions/export.xlsx")
             self.assertEqual(excel_response.status_code, 200)
+
+            styled_workbook = load_workbook(
+                BytesIO(excel_response.content),
+                read_only=False,
+                data_only=False,
+            )
+            styled_sheet = styled_workbook["Submissions"]
+            self.assertEqual(styled_sheet.freeze_panes, "A2")
+            self.assertTrue(styled_sheet["A1"].font.bold)
+            self.assertTrue(styled_sheet["A1"].fill.fgColor.rgb.endswith("C8102E"))
+            styled_workbook.close()
 
             workbook = load_workbook(
                 BytesIO(excel_response.content),

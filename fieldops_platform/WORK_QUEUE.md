@@ -61,3 +61,29 @@
   > 2. **Seamless Resume:** Immediately after saving the newly arrived message to `WORK_QUEUE.md`, check for any earlier unfinished `[ ]` items in `WORK_QUEUE.md` and **resume building them in order** until all items are marked `[x]` and committed."
   >
   > `---<attachment mimeType="text/x-vscode-simple-attachment" name="Browser Pages">No browser pages are currently shared with you. 3 pages are open but not shared. Use the 'open_browser_page' tool to open a new page or to help the user share an existing page.`
+
+## Newly received platform updates
+
+- [x] Update and implement the user's complete platform request:
+  > "Please update `WORK_QUEUE.md` and implement these production-ready updates across our platform:
+  > 1. Welcome Page: CMRG Operational Departments (No Individual Names)
+  >
+  > - **Do not list any individual staff names** on the Welcome/Landing page. Instead, showcase **CMRG Ltd.'s 4 Core Operational Departments & Divisions** in a sleek crimson (`#C8102E`) and dark charcoal grid:
+  > 1. **Executive Leadership & Strategy** — Guiding market and social research excellence across Nigeria and West Africa (`RC378525`).
+  > 2. **Quantitative & Qualitative Research Division** — End-to-end survey design, consumer insights, health, NGO, and youth marketing studies.
+  > 3. **Field Operations & National Enumerator Network** — Nationwide field execution across all **36 States + FCT** with real-time GPS verification and geofencing.
+  > 4. **Data Processing, Quality Control & Analytics** — Real-time validation, audio/evidence auditing, statistical modeling, and executive reporting.
+  > 2. Built-In Open-Source Research & Data Processing Toolkit (Zero External Subscriptions)
+  >
+  > - Leverage our already-installed open-source Python (`pandas`, `numpy`, `scipy`, `openpyxl`) and frontend (`Recharts`, `jsPDF`, `Leaflet`) libraries to give CMRG's Research, Field, and Data Processing teams an all-in-one built-in workspace requiring zero external paid tools:
+  > - **Zero-Cost Local AI Data Analyst:** Automatically analyzes any project's live submissions to generate written **Executive Research Summaries**, key statistical findings, cross-tab breakdowns, and data-quality alerts (rushed interviews, geofence misses, flagged audio).
+  > - **Interactive Chart Studio (`Recharts`):** Dynamic **Bar Charts**, **Line Graphs**, and **Coverage Donut Charts** grouped by question, region/state, date, or enumerator.
+  > - **Data Cleaning & SPSS/Excel-Ready Exporter:** Built-in variable labeling, coded value mapping, duplicate/outlier flagging, and 1-click export to formatted **Excel (`.xlsx`)**, **CSV**, and branded **CMRG Executive PDF Reports**.
+  > - **Built-In Audio Evidence Player & QC Redo Trigger:** Play back field interview audio directly in the browser during data review and send 1-click **Quality Control Redo** alerts via our Field Dispatch Messenger.
+  > 3. Verify, Build & Update APK
+  >
+  > - Run all backend and frontend tests plus production build (`npm run build`), verify everything works cleanly with our live database, mark completed items `[x]` in `WORK_QUEUE.md`, and ensure **`CMRG_Self_Test.apk`** on my Desktop (`C:\Users\acer\Desktop\CMRG_Self_Test.apk`) is up to date."
+  > `<attachment mimeType="text/x-vscode-simple-attachment" name="Browser Pages">No browser pages are currently shared with you. 3 pages are open but not shared. Use the 'open_browser_page' tool to open a new page or to help the user share an existing page.</attachment>`
+  - [x] Replace Welcome/Landing staff names with the four CMRG operational departments in crimson and charcoal; the page now presents all four divisions and the company registration without individual staff names.
+  - [x] Inspect existing analytics, exports, audio review, and QC features; added a project-scoped deterministic executive summary with review-by-day cross-tab and QC counts, IQR outlier flags, CMRG-branded PDF/CSV reports, and formatted Excel headers. Existing question/crosstab/geographic/enumerator charts, codebooks, audio player and QC redo were retained. No paid/external AI is used; SciPy was not installed in the current environment and was not added.
+  - [x] Run backend/frontend tests and production build; verify local database/API and Desktop APK. Backend: 161 passed and 49 subtests; frontend: 62 passed; production build succeeded; local API/database and frontend returned HTTP 200; existing APK verified at `C:\Users\acer\Desktop\CMRG_Self_Test.apk` (no Flutter source changed).
