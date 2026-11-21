@@ -96,6 +96,8 @@ class Settings(BaseSettings):
     openai_questionnaire_model: str = "gpt-4o-mini"
     gemini_api_key: str = ""
     gemini_questionnaire_model: str = "gemini-2.0-flash"
+    groq_api_key: str = ""
+    groq_questionnaire_model: str = "llama-3.3-70b-versatile"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

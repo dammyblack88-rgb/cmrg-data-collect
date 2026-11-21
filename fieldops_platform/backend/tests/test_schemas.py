@@ -11,6 +11,7 @@ from app.schemas import (
     LocationIn,
     LoginIn,
     QuestionnaireAIGenerateIn,
+    QuestionnaireAIProviderSettingsIn,
     RegisterIn,
     StaffInvitationIn,
     SubmissionIn,
@@ -103,6 +104,20 @@ class RequestSchemaTests(unittest.TestCase):
         self.assertEqual(request.brief, "Create a local household survey")
         with self.assertRaises(ValidationError):
             QuestionnaireAIGenerateIn(brief="short")
+
+    def test_questionnaire_provider_keys_are_secret_and_bounded(self):
+        key = "workspace-private-provider-key"
+        request = QuestionnaireAIProviderSettingsIn(
+            provider="groq",
+            api_key=key,
+        )
+        self.assertNotIn(key, request.model_dump_json())
+        with self.assertRaises(ValidationError) as error:
+            QuestionnaireAIProviderSettingsIn(
+                provider="groq",
+                api_key="x" * 4097,
+            )
+        self.assertNotIn("x" * 100, str(error.exception))
 
     def test_password_byte_limit_matches_bcrypt_capacity(self):
         RegisterIn(

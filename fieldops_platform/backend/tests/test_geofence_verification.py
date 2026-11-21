@@ -5949,6 +5949,134 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 
+    def test_workspace_ai_provider_settings_are_encrypted_masked_and_authorized(self):
+        previous_keys = (
+            main.settings.openai_api_key,
+            main.settings.gemini_api_key,
+            main.settings.groq_api_key,
+        )
+        main.settings.openai_api_key = ""
+        main.settings.gemini_api_key = ""
+        main.settings.groq_api_key = ""
+        vault_path = _temp_path / "ai-provider-vault" / f"{uuid.uuid4().hex}.json"
+        try:
+            with patch(
+                "app.questionnaire_ai_settings._vault_path",
+                return_value=vault_path,
+            ):
+                main.app.dependency_overrides[main.current_user] = self._current_researcher
+                saved = self.client.put(
+                    "/api/questionnaires/ai-provider",
+                    json={
+                        "provider": "groq",
+                        "model": "llama-test",
+                        "api_key": "test-workspace-groq-secret",
+                    },
+                )
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json()["provider"], "groq")
+                self.assertEqual(saved.json()["masked_api_key"], "••••••••")
+                self.assertEqual(saved.json()["key_source"], "workspace")
+                self.assertNotIn("test-workspace-groq-secret", saved.text)
+                self.assertNotIn(
+                    "test-workspace-groq-secret",
+                    vault_path.read_text(encoding="utf-8"),
+                )
+                self.assertEqual(
+                    self.client.put(
+                        "/api/questionnaires/ai-provider",
+                        json={
+                            "provider": "custom",
+                            "model": "local-model",
+                            "base_url": "http://localhost:11434/v1",
+                        },
+                    ).status_code,
+                    403,
+                )
+
+                with patch(
+                    "app.main.generate_questionnaire_from_brief",
+                    new=AsyncMock(return_value={
+                        "title": "Generated",
+                        "schema": {
+                            "schema_version": 1,
+                            "fields": [{
+                                "name": "answer",
+                                "label": "Answer",
+                                "type": "text",
+                            }],
+                            "groups": [],
+                        },
+                        "provider": "groq",
+                        "warnings": [],
+                    }),
+                ) as generator:
+                    generated = self.client.post(
+                        "/api/questionnaires/ai-generate",
+                        json={"brief": "Create a household survey with demographics"},
+                    )
+                self.assertEqual(generated.status_code, 200, generated.text)
+                self.assertEqual(generator.await_args.args[2].provider, "groq")
+                self.assertEqual(
+                    generator.await_args.args[2].api_key,
+                    "test-workspace-groq-secret",
+                )
+                self.assertNotIn("test-workspace-groq-secret", generated.text)
+
+                with patch(
+                    "app.main.test_questionnaire_ai_provider_connection",
+                    new=AsyncMock(),
+                ) as connection:
+                    tested = self.client.post("/api/questionnaires/ai-provider/test")
+                self.assertEqual(tested.status_code, 200, tested.text)
+                self.assertEqual(tested.json(), {
+                    "connected": True,
+                    "provider": "groq",
+                    "model": "llama-test",
+                })
+                self.assertEqual(
+                    connection.await_args.args[0].api_key,
+                    "test-workspace-groq-secret",
+                )
+
+                main.app.dependency_overrides[main.current_user] = self._current_user
+                self.assertEqual(
+                    self.client.get("/api/questionnaires/ai-provider").status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.put(
+                        "/api/questionnaires/ai-provider",
+                        json={"provider": "local"},
+                    ).status_code,
+                    403,
+                )
+
+                main.app.dependency_overrides[main.current_user] = self._current_admin
+                custom_provider = self.client.put(
+                    "/api/questionnaires/ai-provider",
+                    json={
+                        "provider": "custom",
+                        "model": "workspace-model",
+                        "base_url": "https://llm.example.test/v1",
+                    },
+                )
+                self.assertEqual(custom_provider.status_code, 200, custom_provider.text)
+                self.assertEqual(custom_provider.json()["base_url"], "https://llm.example.test/v1")
+                self.assertTrue(custom_provider.json()["custom_endpoint_editable"])
+
+                main.app.dependency_overrides[main.current_user] = self._current_researcher
+                researcher_provider = self.client.get("/api/questionnaires/ai-provider")
+                self.assertEqual(researcher_provider.status_code, 200, researcher_provider.text)
+                self.assertEqual(researcher_provider.json()["base_url"], "")
+                self.assertFalse(researcher_provider.json()["custom_endpoint_editable"])
+        finally:
+            (
+                main.settings.openai_api_key,
+                main.settings.gemini_api_key,
+                main.settings.groq_api_key,
+            ) = previous_keys
+
 
 if __name__ == "__main__":
     unittest.main()

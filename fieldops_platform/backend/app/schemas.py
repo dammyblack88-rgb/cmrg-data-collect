@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator, model_validator
+from pydantic import BaseModel, Field, ConfigDict, EmailStr, SecretStr, field_validator, model_validator
 from typing import Any, Literal
 from datetime import datetime
 
@@ -232,6 +232,34 @@ class QuestionnaireAIGenerateIn(BaseModel):
         if len(brief) < 10:
             raise ValueError("Research brief must contain at least 10 non-whitespace characters")
         return brief
+
+
+class QuestionnaireAIProviderSettingsIn(BaseModel):
+    provider: Literal["local", "gemini", "groq", "openai", "custom"]
+    model: str = Field(default="", max_length=120)
+    base_url: str = Field(default="", max_length=2048)
+    api_key: SecretStr | None = None
+    clear_api_key: bool = False
+
+    @field_validator("model")
+    @classmethod
+    def model_must_be_trimmed(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("base_url")
+    @classmethod
+    def base_url_must_be_trimmed(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("api_key")
+    @classmethod
+    def api_key_must_be_bounded(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        normalized = value.get_secret_value().strip()
+        if not normalized or len(normalized) > 4096:
+            raise ValueError("API keys must contain between 1 and 4096 characters")
+        return SecretStr(normalized)
 
 
 class FormVersionIn(BaseModel):

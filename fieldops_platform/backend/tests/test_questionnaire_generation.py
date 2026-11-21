@@ -7,11 +7,13 @@ from unittest.mock import AsyncMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import Settings
+from app.questionnaire_ai_settings import QuestionnaireAIProvider
 from app.questionnaire_generation import (
     _generate_with_gemini,
     _generate_with_openai,
     generate_local_questionnaire,
     generate_questionnaire_from_brief,
+    test_questionnaire_ai_provider_connection,
 )
 from app.questionnaire_schema import validate_questionnaire_schema
 
@@ -85,10 +87,10 @@ class QuestionnaireGenerationTests(unittest.IsolatedAsyncioTestCase):
             gemini_api_key="configured-gemini-key",
         )
         with patch(
-            "app.questionnaire_generation._generate_with_openai",
+            "app.questionnaire_generation._generate_with_openai_compatible",
             new=AsyncMock(return_value=response),
         ) as openai, patch(
-            "app.questionnaire_generation._generate_with_gemini",
+            "app.questionnaire_generation._generate_with_gemini_provider",
             new=AsyncMock(),
         ) as gemini:
             generated = await generate_questionnaire_from_brief(
@@ -147,5 +149,57 @@ class QuestionnaireGenerationTests(unittest.IsolatedAsyncioTestCase):
 
         request = client.post.await_args
         self.assertIn("test-gemini-model", request.args[0])
-        self.assertEqual(request.kwargs["params"], {"key": "test-gemini-key"})
+        self.assertEqual(request.kwargs["headers"], {"x-goog-api-key": "test-gemini-key"})
         self.assertEqual(generated["provider"], "gemini")
+
+    async def test_workspace_provider_routes_groq_and_custom_without_exposing_key(self):
+        template = generate_local_questionnaire("Create a household survey")
+        for selected, endpoint in (
+            (
+                QuestionnaireAIProvider("groq", "llama-test", "", "workspace-groq-key", "workspace"),
+                "https://api.groq.com/openai/v1/chat/completions",
+            ),
+            (
+                QuestionnaireAIProvider("custom", "local-model", "http://localhost:11434/v1", "", ""),
+                "http://localhost:11434/v1/chat/completions",
+            ),
+        ):
+            with self.subTest(provider=selected.provider), patch(
+                "app.questionnaire_generation._generate_with_openai_compatible",
+                new=AsyncMock(return_value={**template, "provider": selected.provider}),
+            ) as request:
+                generated = await generate_questionnaire_from_brief(
+                    "Create a household survey",
+                    Settings(_env_file=None),
+                    selected,
+                )
+
+            self.assertEqual(generated["provider"], selected.provider)
+            self.assertEqual(request.await_args.args[1], selected)
+            self.assertEqual(request.await_args.args[2], endpoint)
+            if selected.api_key:
+                self.assertNotIn(selected.api_key, json.dumps(generated))
+
+    async def test_test_connection_sends_groq_key_only_to_provider_request(self):
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": "OK"}}]}
+        client = AsyncMock()
+        client.post.return_value = response
+        client_context = AsyncMock()
+        client_context.__aenter__.return_value = client
+        selected = QuestionnaireAIProvider(
+            "groq",
+            "llama-test",
+            "",
+            "workspace-groq-key",
+            "workspace",
+        )
+
+        with patch("app.questionnaire_generation.httpx.AsyncClient", return_value=client_context):
+            await test_questionnaire_ai_provider_connection(selected)
+
+        self.assertEqual(
+            client.post.await_args.kwargs["headers"]["Authorization"],
+            "Bearer workspace-groq-key",
+        )
+        self.assertNotIn("workspace-groq-key", str(client.post.await_args.args))

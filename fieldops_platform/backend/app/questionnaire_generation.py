@@ -1,14 +1,20 @@
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from .config import Settings
+from .questionnaire_ai_settings import QuestionnaireAIProvider
 from .questionnaire_schema import validate_questionnaire_schema
 
 
 class QuestionnaireGenerationError(Exception):
+    pass
+
+
+class QuestionnaireProviderNotConfigured(QuestionnaireGenerationError):
     pass
 
 
@@ -260,16 +266,32 @@ def _parse_generated_content(content: Any) -> dict[str, Any]:
     return {"title": title.strip()[:240], "schema": schema}
 
 
-async def _generate_with_openai(brief: str, configuration: Settings) -> dict[str, Any]:
+async def _generate_with_openai_compatible(
+    brief: str,
+    provider: QuestionnaireAIProvider,
+    endpoint: str,
+) -> dict[str, Any]:
+    headers = {"Content-Type": "application/json"}
+    if provider.api_key:
+        headers["Authorization"] = f"Bearer {provider.api_key}"
+    provider_name = {
+        "openai": "OpenAI",
+        "groq": "Groq",
+        "custom": "Custom OpenAI-compatible provider",
+    }.get(provider.provider, "OpenAI-compatible provider")
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             response = await client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {configuration.openai_api_key.strip()}"},
+                endpoint,
+                headers=headers,
                 json={
-                    "model": configuration.openai_questionnaire_model,
+                    "model": provider.model,
                     "temperature": 0.2,
-                    "response_format": {"type": "json_object"},
+                    **(
+                        {"response_format": {"type": "json_object"}}
+                        if provider.provider != "custom"
+                        else {}
+                    ),
                     "messages": [
                         {"role": "system", "content": _GENERATION_INSTRUCTIONS},
                         {"role": "user", "content": brief},
@@ -280,23 +302,69 @@ async def _generate_with_openai(brief: str, configuration: Settings) -> dict[str
             content = response.json()["choices"][0]["message"]["content"]
     except httpx.HTTPStatusError as exc:
         raise QuestionnaireGenerationError(
-            f"OpenAI questionnaire generation failed (HTTP {exc.response.status_code})"
+            f"{provider_name} questionnaire generation failed (HTTP {exc.response.status_code})"
         ) from exc
     except (httpx.TimeoutException, httpx.RequestError) as exc:
-        raise QuestionnaireGenerationError("OpenAI questionnaire generation could not reach the provider") from exc
+        raise QuestionnaireGenerationError(
+            f"{provider_name} questionnaire generation could not reach the provider"
+        ) from exc
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-        raise QuestionnaireGenerationError("OpenAI returned an invalid questionnaire response") from exc
+        raise QuestionnaireGenerationError(
+            f"{provider_name} returned an invalid questionnaire response"
+        ) from exc
     result = _parse_generated_content(content)
-    result["provider"] = "openai"
+    result["provider"] = provider.provider
     return result
 
 
-async def _generate_with_gemini(brief: str, configuration: Settings) -> dict[str, Any]:
+async def _generate_with_openai(brief: str, configuration: Settings) -> dict[str, Any]:
+    return await _generate_with_openai_compatible(
+        brief,
+        QuestionnaireAIProvider(
+            provider="openai",
+            model=configuration.openai_questionnaire_model,
+            base_url="",
+            api_key=configuration.openai_api_key.strip(),
+            key_source="environment",
+        ),
+        "https://api.openai.com/v1/chat/completions",
+    )
+
+
+async def _generate_with_groq(brief: str, configuration: Settings) -> dict[str, Any]:
+    return await _generate_with_openai_compatible(
+        brief,
+        QuestionnaireAIProvider(
+            provider="groq",
+            model=configuration.groq_questionnaire_model,
+            base_url="",
+            api_key=configuration.groq_api_key.strip(),
+            key_source="environment",
+        ),
+        "https://api.groq.com/openai/v1/chat/completions",
+    )
+
+
+async def _generate_with_custom(
+    brief: str,
+    provider: QuestionnaireAIProvider,
+) -> dict[str, Any]:
+    endpoint = provider.base_url.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint += "/chat/completions"
+    return await _generate_with_openai_compatible(brief, provider, endpoint)
+
+
+async def _generate_with_gemini_provider(
+    brief: str,
+    provider: QuestionnaireAIProvider,
+) -> dict[str, Any]:
+    headers = {"x-goog-api-key": provider.api_key}
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             response = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{configuration.gemini_questionnaire_model}:generateContent",
-                params={"key": configuration.gemini_api_key.strip()},
+                f"https://generativelanguage.googleapis.com/v1beta/models/{quote(provider.model, safe='-_.')}:generateContent",
+                headers=headers,
                 json={
                     "systemInstruction": {"parts": [{"text": _GENERATION_INSTRUCTIONS}]},
                     "contents": [{"parts": [{"text": brief}]}],
@@ -318,17 +386,77 @@ async def _generate_with_gemini(brief: str, configuration: Settings) -> dict[str
     return result
 
 
+async def _generate_with_gemini(brief: str, configuration: Settings) -> dict[str, Any]:
+    return await _generate_with_gemini_provider(
+        brief,
+        QuestionnaireAIProvider(
+            provider="gemini",
+            model=configuration.gemini_questionnaire_model,
+            base_url="",
+            api_key=configuration.gemini_api_key.strip(),
+            key_source="environment",
+        ),
+    )
+
+
 async def generate_questionnaire_from_brief(
     brief: str,
     configuration: Settings,
+    selected_provider: QuestionnaireAIProvider | None = None,
 ) -> dict[str, Any]:
-    if configuration.openai_api_key.strip():
-        result = await _generate_with_openai(brief, configuration)
-    elif configuration.gemini_api_key.strip():
-        result = await _generate_with_gemini(brief, configuration)
-    else:
-        result = generate_local_questionnaire(brief)
+    if selected_provider is None:
+        if configuration.openai_api_key.strip():
+            selected_provider = QuestionnaireAIProvider(
+                "openai",
+                configuration.openai_questionnaire_model,
+                "",
+                configuration.openai_api_key.strip(),
+                "environment",
+            )
+        elif configuration.gemini_api_key.strip():
+            selected_provider = QuestionnaireAIProvider(
+                "gemini",
+                configuration.gemini_questionnaire_model,
+                "",
+                configuration.gemini_api_key.strip(),
+                "environment",
+            )
+        elif configuration.groq_api_key.strip():
+            selected_provider = QuestionnaireAIProvider(
+                "groq",
+                configuration.groq_questionnaire_model,
+                "",
+                configuration.groq_api_key.strip(),
+                "environment",
+            )
+        else:
+            selected_provider = QuestionnaireAIProvider("local", "", "", "", "")
 
+    if selected_provider.provider == "local" or (
+        selected_provider.provider != "custom" and not selected_provider.api_key
+    ):
+        result = generate_local_questionnaire(brief)
+    elif selected_provider.provider == "openai":
+        result = await _generate_with_openai_compatible(
+            brief,
+            selected_provider,
+            "https://api.openai.com/v1/chat/completions",
+        )
+    elif selected_provider.provider == "gemini":
+        result = await _generate_with_gemini_provider(brief, selected_provider)
+    elif selected_provider.provider == "groq":
+        result = await _generate_with_openai_compatible(
+            brief,
+            selected_provider,
+            "https://api.groq.com/openai/v1/chat/completions",
+        )
+    elif selected_provider.provider == "custom":
+        result = await _generate_with_custom(brief, selected_provider)
+    else:
+        raise QuestionnaireGenerationError("The selected questionnaire AI provider is unsupported")
+
+    if selected_provider.provider not in {"local"} and result.get("provider") != "local":
+        result["provider"] = selected_provider.provider
     diagnostics = validate_questionnaire_schema(result["schema"])
     if not diagnostics["valid"]:
         raise QuestionnaireGenerationError(
@@ -337,3 +465,72 @@ async def generate_questionnaire_from_brief(
         )
     result["warnings"] = diagnostics["warnings"]
     return result
+
+
+async def test_questionnaire_ai_provider_connection(
+    selected_provider: QuestionnaireAIProvider,
+) -> None:
+    if selected_provider.provider == "local":
+        diagnostics = validate_questionnaire_schema(
+            generate_local_questionnaire("Create a short sample questionnaire")["schema"]
+        )
+        if not diagnostics["valid"]:
+            raise QuestionnaireGenerationError("The built-in questionnaire generator is unavailable")
+        return
+
+    if selected_provider.provider != "custom" and not selected_provider.api_key:
+        raise QuestionnaireProviderNotConfigured(
+            "No API key is configured for this provider; save a workspace key or configure its environment default"
+        )
+
+    headers = {"Content-Type": "application/json"}
+    if selected_provider.api_key:
+        headers["Authorization"] = f"Bearer {selected_provider.api_key}"
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            if selected_provider.provider == "gemini":
+                response = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{quote(selected_provider.model, safe='-_.')}:generateContent",
+                    headers={"x-goog-api-key": selected_provider.api_key},
+                    json={
+                        "contents": [{"parts": [{"text": "Reply with OK."}]}],
+                        "generationConfig": {"maxOutputTokens": 1},
+                    },
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("candidates"), list) or not payload["candidates"]:
+                    raise QuestionnaireGenerationError("Gemini returned no test response")
+                return
+
+            endpoint = (
+                "https://api.openai.com/v1/chat/completions"
+                if selected_provider.provider == "openai"
+                else "https://api.groq.com/openai/v1/chat/completions"
+                if selected_provider.provider == "groq"
+                else selected_provider.base_url.rstrip("/")
+            )
+            if selected_provider.provider == "custom" and not endpoint.endswith("/chat/completions"):
+                endpoint += "/chat/completions"
+            response = await client.post(
+                endpoint,
+                headers=headers,
+                json={
+                    "model": selected_provider.model,
+                    "messages": [{"role": "user", "content": "Reply with OK."}],
+                    "max_tokens": 1,
+                    "temperature": 0,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("choices"), list) or not payload["choices"]:
+                raise QuestionnaireGenerationError("The provider returned no test response")
+    except httpx.HTTPStatusError as exc:
+        raise QuestionnaireGenerationError(
+            f"AI provider connection failed (HTTP {exc.response.status_code})"
+        ) from exc
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        raise QuestionnaireGenerationError("AI provider connection could not be established") from exc
+    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise QuestionnaireGenerationError("AI provider returned an invalid test response") from exc

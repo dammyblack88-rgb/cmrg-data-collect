@@ -21,12 +21,20 @@ from .config import settings, validate_odk_central_url, validate_private_access_
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
 from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireAIProviderSettingsIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .questionnaire_generation import (
     QuestionnaireGenerationError,
+    QuestionnaireProviderNotConfigured,
     generate_questionnaire_from_brief,
+    test_questionnaire_ai_provider_connection,
+)
+from .questionnaire_ai_settings import (
+    QuestionnaireAISettingsError,
+    get_questionnaire_ai_provider,
+    public_questionnaire_ai_provider,
+    save_questionnaire_ai_provider,
 )
 from .security import hash_password, verify_password, make_token, current_user, require_admin
 from .auth_protection import (
@@ -2901,10 +2909,74 @@ async def ai_generate_questionnaire(
     user: User = Depends(require_questionnaire_author),
 ):
     try:
-        generated = await generate_questionnaire_from_brief(data.brief, settings)
+        provider = get_questionnaire_ai_provider(user.organization_id, settings)
+        generated = await generate_questionnaire_from_brief(data.brief, settings, provider)
+    except QuestionnaireAISettingsError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except QuestionnaireGenerationError as exc:
         raise HTTPException(502, str(exc)) from exc
     return generated
+
+
+@app.get("/api/questionnaires/ai-provider")
+def get_questionnaire_ai_provider_settings(
+    user: User = Depends(require_questionnaire_author),
+):
+    try:
+        result = public_questionnaire_ai_provider(user.organization_id, settings)
+    except QuestionnaireAISettingsError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    result["custom_endpoint_editable"] = user.role in (
+        "org_admin", "super_admin", "platform_admin",
+    )
+    if not result["custom_endpoint_editable"] and result["provider"] == "custom":
+        result["base_url"] = ""
+    return result
+
+
+@app.put("/api/questionnaires/ai-provider")
+def update_questionnaire_ai_provider_settings(
+    data: QuestionnaireAIProviderSettingsIn,
+    user: User = Depends(require_questionnaire_author),
+):
+    if user.role not in ("researcher", "org_admin", "super_admin", "platform_admin"):
+        raise HTTPException(403, "Workspace AI provider settings access required")
+    if data.provider == "custom" and user.role == "researcher":
+        raise HTTPException(403, "Only a workspace owner can configure a custom AI endpoint")
+    try:
+        result = save_questionnaire_ai_provider(
+            user.organization_id,
+            settings,
+            provider=data.provider,
+            model=data.model,
+            base_url=data.base_url,
+            api_key=data.api_key.get_secret_value() if data.api_key is not None else None,
+            clear_api_key=data.clear_api_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except QuestionnaireAISettingsError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    result["custom_endpoint_editable"] = user.role in (
+        "org_admin", "super_admin", "platform_admin",
+    )
+    return result
+
+
+@app.post("/api/questionnaires/ai-provider/test")
+async def test_questionnaire_ai_provider(
+    user: User = Depends(require_questionnaire_author),
+):
+    try:
+        provider = get_questionnaire_ai_provider(user.organization_id, settings)
+        await test_questionnaire_ai_provider_connection(provider)
+    except QuestionnaireAISettingsError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except QuestionnaireProviderNotConfigured as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except QuestionnaireGenerationError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"connected": True, "provider": provider.provider, "model": provider.model}
 
 
 @app.get("/api/forms")
