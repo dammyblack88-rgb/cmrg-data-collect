@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import BackgroundVideo from './BackgroundVideo.jsx';
 import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 import HelpAssistant from './HelpAssistant.jsx';

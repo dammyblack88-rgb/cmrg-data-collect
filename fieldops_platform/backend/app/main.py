@@ -850,13 +850,13 @@ async def internal_private_access_check(request: Request):
     return Response(status_code=204)
 
 
-@app.get("/api/promotional-videos/{video_id}")
+@app.api_route("/api/promotional-videos/{video_id}", methods=["GET", "HEAD"])
 def get_promotional_video(video_id: str):
     filename = PROMOTIONAL_VIDEO_FILES.get(video_id)
     if not filename:
         raise HTTPException(404, "Promotional video not found")
     if not settings.promotional_media_dir:
-        raise HTTPException(503, "Promotional videos are not configured")
+        return Response(status_code=204)
     media_dir = Path(settings.promotional_media_dir).expanduser().resolve()
     video_path = (media_dir / filename).resolve()
     if video_path.parent != media_dir or not video_path.is_file():

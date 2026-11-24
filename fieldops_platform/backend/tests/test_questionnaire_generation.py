@@ -13,7 +13,7 @@ from app.questionnaire_generation import (
     _generate_with_openai,
     generate_local_questionnaire,
     generate_questionnaire_from_brief,
-    test_questionnaire_ai_provider_connection,
+    test_questionnaire_ai_provider_connection as check_questionnaire_ai_provider_connection,
 )
 from app.questionnaire_schema import validate_questionnaire_schema
 
@@ -196,7 +196,7 @@ class QuestionnaireGenerationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch("app.questionnaire_generation.httpx.AsyncClient", return_value=client_context):
-            await test_questionnaire_ai_provider_connection(selected)
+            await check_questionnaire_ai_provider_connection(selected)
 
         self.assertEqual(
             client.post.await_args.kwargs["headers"]["Authorization"],

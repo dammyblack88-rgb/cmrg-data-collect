@@ -399,8 +399,7 @@ class SubmissionImportTests(unittest.TestCase):
     def test_promotional_video_requires_media_directory_configuration(self):
         with patch.object(main.settings, "promotional_media_dir", None):
             response = self.client.get("/api/promotional-videos/welcome")
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("not configured", response.json()["detail"])
+        self.assertEqual(response.status_code, 204)
 
 
 if __name__ == "__main__":
