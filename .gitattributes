@@ -1,0 +1,2 @@
+fieldops_platform/deploy/mailpit-entrypoint.sh text eol=lf
+fieldops_platform/deploy/mailpit.Dockerfile text eol=lf
