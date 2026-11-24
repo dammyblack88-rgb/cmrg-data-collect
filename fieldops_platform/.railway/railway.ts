@@ -11,6 +11,7 @@ import {
 export default defineRailway((context) => {
   const production = context.environment === "production";
   const staging = context.environment === "staging";
+  const sourceBranch = staging ? "copilot/railway-staging-prep" : "master";
   if (!production && !staging) {
     throw new Error(`Unsupported Railway environment: ${context.environment}`);
   }
@@ -27,7 +28,7 @@ export default defineRailway((context) => {
   const mailpit = staging
     ? service("mailpit", {
         source: github("dammyblack88-rgb/cmrg-data-collect", {
-          branch: "master",
+          branch: sourceBranch,
           rootDirectory: "/fieldops_platform",
         }),
         build: {
@@ -49,7 +50,7 @@ export default defineRailway((context) => {
 
   const api = service("api", {
     source: github("dammyblack88-rgb/cmrg-data-collect", {
-      branch: "master",
+      branch: sourceBranch,
       rootDirectory: "/fieldops_platform/backend",
     }),
     preDeploy: "alembic upgrade head",
@@ -113,7 +114,7 @@ export default defineRailway((context) => {
 
   const web = service("web", {
     source: github("dammyblack88-rgb/cmrg-data-collect", {
-      branch: "master",
+      branch: sourceBranch,
       rootDirectory: "/fieldops_platform/frontend",
     }),
     healthcheck: "/",
