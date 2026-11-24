@@ -35,6 +35,7 @@ export default defineRailway((context) => {
           builder: "DOCKERFILE",
           dockerfilePath: "deploy/mailpit.Dockerfile",
         },
+        replicas: { "europe-west4": 1 },
         env: {
           MP_SMTP_BIND_ADDR: "0.0.0.0:1025",
           MP_UI_BIND_ADDR: "0.0.0.0:8025",
@@ -119,7 +120,7 @@ export default defineRailway((context) => {
     }),
     healthcheck: "/",
     healthcheckTimeout: 60,
-    replicas: production ? 2 : 1,
+    replicas: { "europe-west4": production ? 2 : 1 },
     env: {
       API_HOST: api.env.RAILWAY_PRIVATE_DOMAIN,
     },
