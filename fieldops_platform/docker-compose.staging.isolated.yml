@@ -131,6 +131,8 @@ services:
         VITE_API_URL: ""
     container_name: cmrgdc-staging-${CMRG_STAGING_RUN_ID:?Set a unique staging run ID}-web
     restart: unless-stopped
+    environment:
+      API_HOST: cmrgdc-staging-api
     ports:
       - target: 80
         published: ${CMRG_STAGING_WEB_PORT:?Set an unused staging-only web port}

@@ -107,6 +107,8 @@ services:
       args:
         VITE_API_URL: ${PUBLIC_API_URL:-}
     restart: unless-stopped
+    environment:
+      API_HOST: api
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:

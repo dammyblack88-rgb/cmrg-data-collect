@@ -4,6 +4,7 @@ __pycache__/
 .env.staging
 .env.staging.isolated
 .staging-secrets/
+staging-secrets/
 backend/.env
 backend/fieldops.db
 backend/uploads/
