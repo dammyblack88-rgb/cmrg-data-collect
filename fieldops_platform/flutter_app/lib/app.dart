@@ -18,13 +18,11 @@ import 'data/audio_capture.dart';
 import 'data/interview_draft_store.dart';
 import 'data/interview_timing.dart';
 import 'data/identity_capture_outbox.dart';
-import 'data/field_messenger_store.dart';
 import 'data/location_tracking.dart';
 import 'core/theme/app_theme_mode_store.dart';
 import 'core/theme/cmrg_theme.dart';
 import 'core/widgets/cmrg_brand_logo.dart';
 import 'core/widgets/field_guide_dialog.dart';
-import 'field_messenger_screen.dart';
 import 'data/models.dart';
 import 'data/offline_field_export.dart';
 import 'data/offline_media_outbox.dart';
@@ -56,7 +54,6 @@ class CmrgDataCollectApp extends StatefulWidget {
     this.locationHistoryStore,
     this.ensureOfflineKey,
     this.readOfflineKey,
-    this.fieldMessengerStore,
     this.offlineSessionStore,
     this.themeModeStore,
   });
@@ -71,7 +68,6 @@ class CmrgDataCollectApp extends StatefulWidget {
   final LocationHistoryStore? locationHistoryStore;
   final Future<String> Function(int userId)? ensureOfflineKey;
   final Future<String?> Function(int userId)? readOfflineKey;
-  final FieldMessengerStore? fieldMessengerStore;
   final OfflineSessionStore? offlineSessionStore;
   final AppThemeModeStore? themeModeStore;
 
@@ -247,7 +243,6 @@ class _CmrgDataCollectAppState extends State<CmrgDataCollectApp> {
               locationHistoryStore: widget.locationHistoryStore,
               ensureOfflineKey: widget.ensureOfflineKey,
               readOfflineKey: widget.readOfflineKey,
-              fieldMessengerStore: widget.fieldMessengerStore,
               sessionNotice: _restoreError ?? _themeError,
               themeMode: _themeMode,
               onThemeModeChanged: _toggleThemeMode,
@@ -871,7 +866,6 @@ class AssignmentsScreen extends StatefulWidget {
     this.locationHistoryStore,
     this.ensureOfflineKey,
     this.readOfflineKey,
-    this.fieldMessengerStore,
     this.sessionNotice,
     this.themeMode = ThemeMode.light,
     this.onThemeModeChanged,
@@ -889,7 +883,6 @@ class AssignmentsScreen extends StatefulWidget {
   final LocationHistoryStore? locationHistoryStore;
   final Future<String> Function(int userId)? ensureOfflineKey;
   final Future<String?> Function(int userId)? readOfflineKey;
-  final FieldMessengerStore? fieldMessengerStore;
   final String? sessionNotice;
   final ThemeMode themeMode;
   final Future<void> Function()? onThemeModeChanged;
@@ -902,8 +895,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
     with WidgetsBindingObserver {
   final IdentityCaptureOutboxStore _sessionIdentityOutbox =
       MemoryIdentityCaptureOutboxStore();
-  final FieldMessengerStore _sessionMessengerStore =
-      MemoryFieldMessengerStore();
   List<Assignment> _assignments = const [];
   List<_DraftAssignment> _draftAssignments = const [];
   List<QueuedSubmission> _queuedSubmissions = const [];
@@ -1812,23 +1803,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen>
                 );
               },
               icon: const Icon(Icons.folder_outlined),
-            ),
-          if (widget.user.role == 'enumerator')
-            IconButton(
-              tooltip: 'Messages',
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => FieldMessengerScreen(
-                      api: widget.api,
-                      user: widget.user,
-                      store:
-                          widget.fieldMessengerStore ?? _sessionMessengerStore,
-                    ),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.chat_bubble_outline),
             ),
           IconButton(
             tooltip: 'Field map',

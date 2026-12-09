@@ -1,4 +1,4 @@
-import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid, hmac, ipaddress, contextvars
+import asyncio, os, io, csv, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid, hmac, ipaddress, contextvars
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta, date
 from urllib.parse import quote, urlsplit
@@ -20,8 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from .config import settings, validate_odk_central_url, validate_private_access_settings, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireAIProviderSettingsIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead, CmrClient, Study, Wave, FieldOverride, SupervisorContactLog, EnumeratorBankDetails, PayoutBatch, PayoutItem
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireAIProviderSettingsIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn, SubmissionClaimIn, SubmissionResolutionIn, FieldOverrideIn, BankDetailsIn, PayoutMarkPaidIn, PayoutHoldIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .questionnaire_generation import (
@@ -109,8 +109,10 @@ def normalize_trusted_origin(value: str) -> str | None:
     return f"{parsed.scheme.lower()}://{host}{port}"
 
 def validate_runtime_configuration() -> None:
-    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    if settings.environment.casefold() != "production":
         return
+    if settings.debug:
+        raise RuntimeError("DEBUG must be false in production")
     validate_production_secret(settings.jwt_secret)
     validate_production_secret(settings.session_secret)
     validate_private_access_settings(settings)
@@ -119,10 +121,18 @@ def validate_runtime_configuration() -> None:
         require_tls=settings.database_require_tls,
     )
     configured_origins = [value.strip() for value in settings.cors_origins.split(",") if value.strip()]
-    if "*" in configured_origins or any(
-        not normalize_trusted_origin(value) for value in configured_origins
-    ):
-        raise RuntimeError("Production CORS_ORIGINS must list explicit trusted origins")
+    if not configured_origins:
+        raise RuntimeError("Production CORS_ORIGINS must list explicit trusted HTTPS origins")
+    for origin in configured_origins:
+        normalized = normalize_trusted_origin(origin)
+        parsed = urlsplit(normalized or "")
+        host = parsed.hostname or ""
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host.lower() == "localhost"
+        if origin == "*" or not normalized or parsed.scheme != "https" or is_loopback:
+            raise RuntimeError("Production CORS_ORIGINS must list explicit trusted HTTPS origins")
     try:
         decode_backup_key(settings.backup_encryption_key)
     except ValueError as exc:
@@ -154,7 +164,7 @@ def run_database_migrations() -> None:
 
 @asynccontextmanager
 async def lifespan(_app):
-    production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    production = settings.environment.casefold() == "production"
     if production:
         validate_runtime_configuration()
     os.makedirs(settings.upload_dir, exist_ok=True)
@@ -239,10 +249,21 @@ def initialize_development_schema(target_engine):
                 connection.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_hashes JSON"))
 
 
-if os.getenv("ENVIRONMENT", "development").lower() != "production":
+if settings.environment.casefold() != "production":
     initialize_development_schema(engine)
-app = FastAPI(title="CMRG Data Collect API", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="CMRG Data Collect API", version="1.2.1", debug=settings.debug, lifespan=lifespan)
 logger = logging.getLogger("cmrg.api")
+
+
+@app.middleware("http")
+async def reject_out_of_scope_live_channels(request: Request, call_next):
+    path = request.url.path.lower()
+    if path.startswith("/api/messenger") or path.startswith("/api/live"):
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "Live chat and messaging are not enabled in this CMRG build"},
+        )
+    return await call_next(request)
 _dummy_login_password_hash = hash_password(secrets.token_urlsafe(32))
 _audit_client_ip = contextvars.ContextVar("cmrg_audit_client_ip", default="")
 
@@ -500,6 +521,11 @@ def require_data_access(user: User = Depends(current_user)) -> User:
 def require_data_import(user: User = Depends(current_user)) -> User:
     if user.role not in ("data_analyst", "research_manager", "org_admin", "platform_admin", "super_admin"):
         raise HTTPException(403, "Data import permission required")
+    return user
+
+def require_finance(user: User = Depends(current_user)) -> User:
+    if user.role not in ("finance", "org_admin", "platform_admin", "super_admin"):
+        raise HTTPException(403, "Finance access required")
     return user
 
 def _supervisor_project_ids(user: User, db: Session):
@@ -821,6 +847,7 @@ def form_data_for_forms(forms, user, db):
             result.append(form_data(form, version, assignment_id))
     return result
 
+@app.get("/health", include_in_schema=False)
 @app.get("/api/health")
 def health():
     try:
@@ -874,7 +901,7 @@ def get_promotional_video(video_id: str):
 async def request_phone_otp(payload: dict, db: Session = Depends(get_db)):
     import httpx
     phone = re.sub(r"\s+", "", str(payload.get("phone", "")))
-    if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", phone): raise HTTPException(422, "Enter a valid international phone number, e.g. +2348012345678")
+    if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", phone): raise HTTPException(422, "Enter a valid international phone number, e.g. +2348000000001 (synthetic example)")
     now = datetime.now(timezone.utc)
     if db.query(OtpChallenge).filter(
         OtpChallenge.phone == phone,
@@ -4247,6 +4274,20 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
     answer_errors = validate_submission_answers(version.schema, data.answers)
     if answer_errors:
         raise HTTPException(422, detail={"message": "Answers do not match this questionnaire.", "errors": answer_errors})
+    if data.idempotency_key:
+        idempotent = db.query(Submission).filter_by(
+            organization_id=user.organization_id,
+            idempotency_key=data.idempotency_key,
+        ).first()
+        if idempotent:
+            return {
+                "id": idempotent.id,
+                "form_version_id": idempotent.form_version_id,
+                "assignment_id": idempotent.assignment_id,
+                "project_id": idempotent.project_id,
+                "duplicate": True,
+                "sync_status": "already_received",
+            }
     existing = db.query(Submission).filter_by(
         organization_id=user.organization_id,
         instance_id=data.instance_id,
@@ -4415,6 +4456,8 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
                      form_version_id=version.id,
                      assignment_id=assignment.id if assignment else None,
                      enumerator_id=user.id,
+                     idempotency_key=data.idempotency_key,
+                     server_received_at=datetime.now(timezone.utc),
                      instance_id=data.instance_id, answers=data.answers, latitude=data.latitude,
                      longitude=data.longitude, gps_accuracy=data.gps_accuracy,
                      gps_captured_at=data.gps_captured_at,
@@ -4739,6 +4782,8 @@ async def broadcast(org_id: int, payload: dict):
 
 @app.websocket("/api/live/{org_id}")
 async def live(websocket: WebSocket, org_id: int):
+    await websocket.close(code=1008, reason="Live chat and video channels are not enabled")
+    return
     from jose import jwt
     db = next(get_db())
     try:
@@ -6096,7 +6141,7 @@ def update_user(user_id: int, payload: dict, background_tasks: BackgroundTasks,
         target.token_version += 1
     if "tracking_enabled" in payload: target.tracking_enabled = payload["tracking_enabled"]
     if "role" in payload:
-        if payload["role"] not in {"enumerator", "supervisor", "research_manager", "situation_room_officer", "data_analyst", "org_admin"}: raise HTTPException(422, "Invalid role")
+        if payload["role"] not in {"enumerator", "supervisor", "research_manager", "situation_room_officer", "data_analyst", "finance", "org_admin"}: raise HTTPException(422, "Invalid role")
         target.role = payload["role"]
     if "department" in payload:
         if payload["department"] not in DEPARTMENTS: raise HTTPException(422, "Invalid department")
@@ -6122,6 +6167,283 @@ def review_submission(submission_id: int, payload: dict, user: User = Depends(re
     row.review_status, row.reviewed_by, row.review_note = status, user.id, note
     write_audit(db, user, "submission.reviewed", "submission", row.id, {"status": status, "note": note})
     db.commit(); return {"id": row.id, "review_status": row.review_status, "review_note": row.review_note}
+
+
+@app.post("/api/submissions/{submission_id}/claim")
+def claim_submission(submission_id: int, payload: SubmissionClaimIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    now = datetime.now(timezone.utc)
+    claimed_at = row.claimed_at.replace(tzinfo=timezone.utc) if row.claimed_at and row.claimed_at.tzinfo is None else row.claimed_at
+    if row.claimed_by and row.claimed_by != user.id:
+        if claimed_at and claimed_at + timedelta(minutes=payload.claim_minutes) > now:
+            raise HTTPException(409, "Submission is already claimed by another reviewer")
+    row.claimed_by = user.id
+    row.claimed_at = now
+    write_audit(db, user, "submission.claimed", "submission", row.id, {"claim_minutes": payload.claim_minutes})
+    db.commit()
+    return {"id": row.id, "claimed_by": row.claimed_by, "claimed_at": row.claimed_at.isoformat()}
+
+
+@app.post("/api/submissions/{submission_id}/resolve")
+def resolve_submission(submission_id: int, payload: SubmissionResolutionIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    if payload.status == "duplicate":
+        if payload.duplicate_of is None:
+            raise HTTPException(422, "duplicate_of is required when status is duplicate")
+        original = db.query(Submission).filter_by(
+            id=payload.duplicate_of,
+            organization_id=user.organization_id,
+        ).first()
+        if not original or original.id == row.id:
+            raise HTTPException(404, "Duplicate original submission not found")
+        row.duplicate_of = original.id
+    if payload.status in {"rejected", "duplicate"}:
+        contact_exists = db.query(SupervisorContactLog).filter_by(submission_id=row.id).first()
+        if payload.contact_channel is None and contact_exists is None:
+            raise HTTPException(422, "A tel/WhatsApp contact log is required before rejecting or marking duplicate")
+    if payload.status in {"approved", "rejected", "duplicate"}:
+        if payload.status == "approved" and row.claimed_by not in (None, user.id):
+            raise HTTPException(409, "Submission is claimed by another reviewer")
+    row.review_status = payload.status
+    row.reviewed_by = user.id
+    row.review_note = payload.resolution_note
+    row.resolution_note = payload.resolution_note
+    if payload.contact_channel:
+        log = SupervisorContactLog(
+            submission_id=row.id,
+            channel=payload.contact_channel,
+            outcome=payload.contact_outcome or "not_recorded",
+            note=payload.contact_note,
+            reviewer_id=user.id,
+        )
+        db.add(log)
+    write_audit(db, user, "submission.resolved", "submission", row.id, {
+        "status": payload.status,
+        "resolution_note": payload.resolution_note,
+        "duplicate_of": row.duplicate_of,
+    })
+    db.commit()
+    return {
+        "id": row.id,
+        "review_status": row.review_status,
+        "resolution_note": row.resolution_note,
+        "duplicate_of": row.duplicate_of,
+    }
+
+
+@app.post("/api/submissions/{submission_id}/overrides")
+def add_field_override(submission_id: int, payload: FieldOverrideIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    serialized_new = payload.new_value if isinstance(payload.new_value, str) else json.dumps(payload.new_value, ensure_ascii=False)
+    serialized_old = row.answers.get(payload.question_code) if isinstance(row.answers, dict) else None
+    if serialized_old is not None and not isinstance(serialized_old, str):
+        serialized_old = json.dumps(serialized_old, ensure_ascii=False)
+    override = FieldOverride(
+        submission_id=row.id,
+        question_code=payload.question_code,
+        old_value=serialized_old,
+        new_value=serialized_new,
+        reason=payload.reason,
+        edited_by=user.id,
+    )
+    db.add(override)
+    write_audit(db, user, "submission.field_override", "submission", row.id, {
+        "question_code": payload.question_code,
+        "reason": payload.reason,
+    })
+    db.commit()
+    return {"id": override.id, "submission_id": row.id, "question_code": payload.question_code}
+
+
+@app.put("/api/enumerators/{enumerator_id}/bank-details")
+def save_bank_details(enumerator_id: int, payload: BankDetailsIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    enumerator = db.query(User).filter_by(
+        id=enumerator_id,
+        organization_id=user.organization_id,
+        role="enumerator",
+    ).first()
+    if not enumerator:
+        raise HTTPException(404, "Enumerator not found")
+    row = db.query(EnumeratorBankDetails).filter_by(
+        organization_id=user.organization_id,
+        enumerator_id=enumerator.id,
+    ).first()
+    if row is None:
+        row = EnumeratorBankDetails(
+            organization_id=user.organization_id,
+            enumerator_id=enumerator.id,
+            updated_by=user.id,
+        )
+        db.add(row)
+    row.bank_name = payload.bank_name
+    row.bank_code = payload.bank_code
+    row.account_number = payload.account_number
+    row.account_name = payload.account_name
+    row.updated_by = user.id
+    write_audit(db, user, "enumerator.bank_details.updated", "user", enumerator.id, {
+        "bank_name": payload.bank_name,
+        "bank_code": payload.bank_code,
+        "account_number_last4": payload.account_number[-4:],
+    })
+    db.commit()
+    return {"enumerator_id": enumerator.id, "bank_name": row.bank_name, "bank_code": row.bank_code,
+            "account_number": row.account_number, "account_name": row.account_name}
+
+
+@app.post("/api/payout-batches")
+def create_payout_batch(payload: dict, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    wave_id = payload.get("wave_id")
+    study_id = payload.get("study_id")
+    wave = None
+    if wave_id is not None:
+        wave = db.query(Wave).filter_by(id=wave_id, organization_id=user.organization_id).first()
+        if not wave:
+            raise HTTPException(404, "Wave not found")
+        study_id = wave.study_id
+    batch = PayoutBatch(
+        organization_id=user.organization_id,
+        study_id=study_id,
+        wave_id=wave_id,
+        status="unpaid",
+        created_by=user.id,
+    )
+    db.add(batch)
+    db.flush()
+    submissions = db.query(Submission).filter_by(
+        organization_id=user.organization_id,
+        review_status="approved",
+    ).all()
+    if wave:
+        submissions = [
+            row for row in submissions
+            if row.project_id and db.query(Project).filter_by(id=row.project_id, wave_id=wave.id).first()
+        ]
+    added = 0
+    for row in submissions:
+        if db.query(PayoutItem).filter_by(submission_id=row.id).first():
+            continue
+        rate = wave.rate_per_submission_ngn if wave else 0
+        if row.assignment_id:
+            assignment = db.get(Assignment, row.assignment_id)
+            if assignment and assignment.target_count:
+                pass
+        if rate <= 0:
+            continue
+        db.add(PayoutItem(
+            organization_id=user.organization_id,
+            batch_id=batch.id,
+            submission_id=row.id,
+            enumerator_id=row.enumerator_id,
+            amount_ngn=rate,
+            status="unpaid",
+        ))
+        added += 1
+    write_audit(db, user, "payout_batch.created", "payout_batch", batch.id, {
+        "study_id": study_id,
+        "wave_id": wave_id,
+        "submission_count": added,
+    })
+    db.commit()
+    db.refresh(batch)
+    return {"id": batch.id, "status": batch.status, "item_count": added}
+
+
+@app.post("/api/payout-items/{item_id}/mark-paid")
+def mark_payout_paid(item_id: int, payload: PayoutMarkPaidIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    item = db.query(PayoutItem).filter_by(id=item_id, organization_id=user.organization_id).first()
+    if not item:
+        raise HTTPException(404, "Payout item not found")
+    item.status = "paid"
+    item.payment_reference = payload.payment_reference
+    item.paid_by = user.id
+    item.paid_at = datetime.now(timezone.utc)
+    write_audit(db, user, "payout_item.paid", "payout_item", item.id, {
+        "submission_id": item.submission_id,
+        "payment_reference": payload.payment_reference,
+    })
+    db.commit()
+    return {"id": item.id, "status": item.status, "payment_reference": item.payment_reference}
+
+
+@app.post("/api/payout-items/{item_id}/hold")
+def hold_payout_item(item_id: int, payload: PayoutHoldIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    item = db.query(PayoutItem).filter_by(id=item_id, organization_id=user.organization_id).first()
+    if not item:
+        raise HTTPException(404, "Payout item not found")
+    item.status = "held"
+    item.held_reason = payload.reason
+    write_audit(db, user, "payout_item.held", "payout_item", item.id, {"reason": payload.reason})
+    db.commit()
+    return {"id": item.id, "status": item.status, "held_reason": item.held_reason}
+
+
+@app.get("/api/payout-batches/{batch_id}/export.csv")
+def export_payout_csv(batch_id: int, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    batch = db.query(PayoutBatch).filter_by(id=batch_id, organization_id=user.organization_id).first()
+    if not batch:
+        raise HTTPException(404, "Payout batch not found")
+    items = db.query(PayoutItem).filter_by(
+        organization_id=user.organization_id,
+        batch_id=batch.id,
+    ).all()
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow([
+        "account_number", "account_name", "bank_name", "bank_code",
+        "amount_ngn", "study_code", "approved_count",
+    ])
+    for item in items:
+        if item.status == "held":
+            continue
+        bank = db.query(EnumeratorBankDetails).filter_by(
+            organization_id=user.organization_id,
+            enumerator_id=item.enumerator_id,
+        ).first()
+        if not bank:
+            continue
+        approved_count = db.query(Submission).filter(
+            Submission.organization_id == user.organization_id,
+            Submission.enumerator_id == item.enumerator_id,
+            Submission.review_status == "approved",
+        ).count()
+        study_code = ""
+        if batch.study_id:
+            study = db.get(Study, batch.study_id)
+            study_code = study.study_code if study else ""
+        writer.writerow([
+            bank.account_number,
+            bank.account_name,
+            bank.bank_name,
+            bank.bank_code,
+            item.amount_ngn,
+            study_code,
+            approved_count,
+        ])
+    write_audit(db, user, "payout_batch.exported", "payout_batch", batch.id, {"format": "csv"})
+    db.commit()
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="payout-batch-{batch.id}.csv"'},
+    )
 
 @app.get("/api/admin/audit-logs")
 def audit_logs(limit: int = 200, user: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -8176,6 +8498,51 @@ def analyze_geographic(
     }
 
 
+@app.post("/api/studies")
+def create_study(payload: dict, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    code = str(payload.get("study_code", "")).strip()
+    name = str(payload.get("name", "")).strip()
+    client_id = payload.get("client_id")
+    if not code or not name or not client_id:
+        raise HTTPException(422, "client_id, study_code and name are required")
+    client = db.query(CmrClient).filter_by(id=client_id, organization_id=user.organization_id).first()
+    if not client:
+        raise HTTPException(404, "Client not found")
+    if db.query(Study).filter_by(organization_id=user.organization_id, study_code=code).first():
+        raise HTTPException(409, "Study code already exists")
+    row = Study(organization_id=user.organization_id, client_id=client.id, study_code=code, name=name)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "study_code": row.study_code, "name": row.name, "client_id": row.client_id}
+
+
+@app.post("/api/studies/{study_id}/waves")
+def create_wave(study_id: int, payload: dict, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    study = db.query(Study).filter_by(id=study_id, organization_id=user.organization_id).first()
+    if not study:
+        raise HTTPException(404, "Study not found")
+    code = str(payload.get("wave_code", "")).strip()
+    name = str(payload.get("name", "")).strip()
+    rate = int(payload.get("rate_per_submission_ngn", 0))
+    if not code or not name or rate < 0:
+        raise HTTPException(422, "wave_code, name and a non-negative rate are required")
+    if db.query(Wave).filter_by(study_id=study.id, wave_code=code).first():
+        raise HTTPException(409, "Wave code already exists")
+    row = Wave(
+        organization_id=user.organization_id,
+        study_id=study.id,
+        wave_code=code,
+        name=name,
+        rate_per_submission_ngn=rate,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "study_id": row.study_id, "wave_code": row.wave_code,
+            "name": row.name, "rate_per_submission_ngn": row.rate_per_submission_ngn}
+
+
 @app.post("/api/admin/backup")
 def create_backup(user: User = Depends(require_platform_backup_access), db: Session = Depends(get_db)):
     try:
@@ -8468,6 +8835,100 @@ def export_csv(
     )
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="field-submissions.csv"'})
+
+
+def _dedicated_submission_export_rows(db: Session, user: User, cleaned: bool):
+    submissions = scope_submission_query(
+        db.query(Submission).filter_by(organization_id=user.organization_id),
+        user,
+        db,
+    ).order_by(Submission.submitted_at.asc(), Submission.id.asc()).all()
+    question_codes = set()
+    for row in submissions:
+        question_codes.update((row.answers or {}).keys())
+    overrides = {}
+    if submissions:
+        for override in db.query(FieldOverride).filter(
+            FieldOverride.submission_id.in_([row.id for row in submissions])
+        ).order_by(FieldOverride.edited_at.asc(), FieldOverride.id.asc()).all():
+            overrides.setdefault(override.submission_id, {})[override.question_code] = (
+                override.new_value
+            )
+    metadata = [
+        "submission_id", "unique_instance_id", "form_id", "form_version_id",
+        "project_id", "enumerator_id", "submitted_at", "server_received_at",
+        "review_status", "flag_reason", "resolution_note", "duplicate_of",
+        "latitude", "longitude", "gps_accuracy", "gps_captured_at",
+    ]
+    stable_questions = sorted(question_codes)
+    output = []
+    for row in submissions:
+        values = dict(row.answers or {})
+        if cleaned:
+            values.update(overrides.get(row.id, {}))
+        item = {
+            "submission_id": row.id,
+            "unique_instance_id": row.instance_id,
+            "form_id": row.form_id,
+            "form_version_id": row.form_version_id,
+            "project_id": row.project_id,
+            "enumerator_id": row.enumerator_id,
+            "submitted_at": _iso_timestamp(row.submitted_at),
+            "server_received_at": _iso_timestamp(row.server_received_at),
+            "review_status": row.review_status,
+            "flag_reason": row.flag_reason,
+            "resolution_note": row.resolution_note,
+            "duplicate_of": row.duplicate_of,
+            "latitude": row.latitude,
+            "longitude": row.longitude,
+            "gps_accuracy": row.gps_accuracy,
+            "gps_captured_at": _iso_timestamp(row.gps_captured_at),
+        }
+        for code in stable_questions:
+            value = values.get(code)
+            if value is None:
+                item[code] = ""
+            elif isinstance(value, (dict, list)):
+                item[code] = json.dumps(value, ensure_ascii=False)
+            else:
+                item[code] = value
+        output.append((item, metadata + stable_questions))
+    return output
+
+
+@app.get("/api/submissions/export.raw.csv")
+def export_raw_csv(user: User = Depends(require_data_access), db: Session = Depends(get_db)):
+    return _stream_stable_submission_csv(db, user, cleaned=False)
+
+
+@app.get("/api/submissions/export.cleaned.csv")
+def export_cleaned_csv(user: User = Depends(require_data_access), db: Session = Depends(get_db)):
+    return _stream_stable_submission_csv(db, user, cleaned=True)
+
+
+def _stream_stable_submission_csv(db: Session, user: User, cleaned: bool):
+    rows = _dedicated_submission_export_rows(db, user, cleaned)
+    buf = io.StringIO(newline="")
+    if not rows:
+        writer = csv.DictWriter(buf, fieldnames=["submission_id"])
+        writer.writeheader()
+    else:
+        columns = rows[0][1]
+        writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for item, _ in rows:
+            writer.writerow(item)
+    write_audit(db, user, "submission_export", "submissions", "", {
+        "format": "cleaned_csv" if cleaned else "raw_csv",
+        "row_count": len(rows),
+    })
+    db.commit()
+    kind = "cleaned" if cleaned else "raw"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="field-submissions-{kind}.csv"'},
+    )
 
 @app.get("/api/submissions/export.json")
 def export_json(

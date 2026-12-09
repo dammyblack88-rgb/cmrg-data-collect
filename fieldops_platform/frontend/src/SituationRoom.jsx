@@ -16,7 +16,6 @@ import './SituationRoomCharts.css';
 import './SituationRoomLocation.css';
 import './FieldIncidents.css';
 import SubmissionMediaReview from './SubmissionMediaReview.jsx';
-import FieldMessenger from './FieldMessenger.jsx';
 
 const markerIcon = new L.Icon({
   iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
@@ -315,9 +314,6 @@ export default function SituationRoom({
   const [locationError, setLocationError] = useState('');
   const [loadingLocation, setLoadingLocation] = useState(false);
   const locationRequestId = useRef(0);
-  const [messengerOpen, setMessengerOpen] = useState(false);
-  const [messengerTarget, setMessengerTarget] = useState(null);
-  const [messengerRequestKey, setMessengerRequestKey] = useState(0);
   const [transcriptionWarnings, setTranscriptionWarnings] = useState({});
   const handleTranscriptQualityChange = useCallback((submissionId, needsReview) => {
     setTranscriptionWarnings(current => ({
@@ -528,15 +524,6 @@ export default function SituationRoom({
     }
   };
 
-  const openMessenger = (enumeratorId, submission = null) => {
-    setMessengerTarget(enumeratorId ? {
-      enumeratorId,
-      submission,
-      requestKey: Date.now(),
-    } : null);
-    setMessengerRequestKey(value => value + 1);
-    setMessengerOpen(true);
-  };
 
   const importBoundary = async event => {
     const file = event.target.files?.[0];
@@ -617,9 +604,6 @@ export default function SituationRoom({
         </div>
         <button className="situation-header-refresh" onClick={refresh} disabled={loading}>
           {loading ? 'Refreshing…' : '↻ Refresh'}
-        </button>
-        <button className="situation-dispatch-button" onClick={() => openMessenger(null)}>
-          Dispatch messenger
         </button>
       </div>
 
@@ -843,9 +827,6 @@ export default function SituationRoom({
                       Sync: {person.sync_status || 'unknown'}<br />
                       GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}<br />
                       Battery {person.battery == null ? 'unknown' : `${person.battery}%`}<br />
-                      <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
-                        Message Enumerator
-                      </button>
                     </Popup>
                   </Marker>
                 ))}
@@ -898,20 +879,6 @@ export default function SituationRoom({
                         >
                           Inspect location
                         </button>
-                        <button
-                          type="button"
-                          className="situation-message-button"
-                          disabled={!interview.can_message_enumerator}
-                          onClick={() => openMessenger(interview.enumerator_id, {
-                            id: interview.id,
-                            enumeratorId: interview.enumerator_id,
-                            projectId: interview.project_id,
-                            formTitle: interview.form_title,
-                            outletCode: interview.outlet_code,
-                          })}
-                        >
-                          {interview.can_message_enumerator ? 'QC presets' : 'No linked field account'}
-                        </button>
                       </Popup>
                     </CircleMarker>
                   </React.Fragment>
@@ -944,9 +911,6 @@ export default function SituationRoom({
                   <small>{person.tracking_status === 'live' ? 'Live' : person.tracking_status.replace('_', ' ')}</small>
                   <small>{formatAge(person.age_seconds)} · GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}</small>
                   <small>Sync: {person.sync_status || 'unknown'}{person.capture_source === 'offline_sync' ? ' · offline capture' : ''}</small>
-                  <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
-                    Message Enumerator
-                  </button>
                 </div>
                 <span className="situation-battery">{person.battery == null ? '—' : `${person.battery}%`}</span>
               </article>
@@ -1069,21 +1033,6 @@ export default function SituationRoom({
           ))}
         </div>
       </section>
-      {messengerOpen && (
-        <FieldMessenger
-          api={api}
-          apiBlob={loadPhotoBlob}
-          projects={mapData?.projects || []}
-          enumerators={enumerators}
-          initialEnumeratorId={messengerTarget?.enumeratorId || null}
-          initialProjectId={messengerTarget?.submission?.projectId || null}
-          initialSubmission={messengerTarget?.submission || null}
-          onSubmissionReviewed={() => refresh()}
-          requestKey={messengerTarget?.requestKey || messengerRequestKey}
-          refreshKey={refreshKey}
-          onClose={() => setMessengerOpen(false)}
-        />
-      )}
 
       <section className="panel situation-feed-panel">
         <div className="section-head situation-feed-heading">
@@ -1197,20 +1146,6 @@ export default function SituationRoom({
                     />
                   </td>
                   <td>
-                    <button
-                      className="situation-message-button"
-                      type="button"
-                      disabled={!submission.can_message_enumerator || !submission.project_id}
-                      onClick={() => openMessenger(submission.enumerator_id, {
-                        id: submission.id,
-                        enumeratorId: submission.enumerator_id,
-                        projectId: submission.project_id,
-                        formTitle: submission.form_title,
-                        outletCode: submission.outlet_code,
-                      })}
-                    >
-                      {submission.can_message_enumerator ? 'QC presets' : 'No linked field account'}
-                    </button>
                     {transcriptionWarnings[submission.id] && (
                       <small className="transcript-qc-warning" role="status">
                         Transcript flagged for audio QC
