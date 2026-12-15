@@ -127,9 +127,16 @@ volume.
 
 ## Environment variables
 
-Managed by IaC: `ENVIRONMENT`, `PORT`, `DATABASE_URL`,
+Managed by IaC: `ENVIRONMENT`, `DEBUG=false`, `PORT`, `DATABASE_URL`,
 `MIGRATION_DATABASE_URL`, `DATA_DIR`, `UPLOAD_DIR`, `BACKUP_DIR`, pool limits,
 and web `API_HOST`.
+
+Production startup rejects a missing/non-PostgreSQL `DATABASE_URL`; legacy
+split database fields and the development SQLite default cannot be used in
+production. The Railway API volume is mounted at `/data`, and IaC places media
+at `/data/media`. Keep that mount and the PostgreSQL service attached to each
+environment. `alembic upgrade head` runs as Railway's pre-deploy command, with
+the application startup migration as a second guarded check.
 
 The migration URL currently points to the direct PostgreSQL service. If
 PgBouncer is enabled later, keep app queries on the pooled `DATABASE_URL` and
@@ -140,9 +147,14 @@ Set per environment in Railway: `SECRET_KEY`, `SESSION_SECRET`,
 `BACKUP_ENCRYPTION_KEY`, `OWNER_EMAIL`, `REGISTRATION_ADMIN_EMAIL`,
 `PUBLIC_APP_URL`, `CORS_ORIGINS`, and SMTP settings. Optional integrations
 (ODK, SMS, AI providers) should stay unset until separately authorized.
-Use different secret values for staging and production. Keep production
+`CORS_ORIGINS` must contain exact trusted HTTPS origins (no wildcard, HTTP,
+localhost, or loopback origins). Use different secret values for staging and production. Keep production
 `BOOTSTRAP_ADMIN_TOKEN` unset except for a planned, monitored one-time use, then
 remove it.
+
+Administrator TOTP/MFA is supported by the application; require every
+privileged account to enroll and verify it during staging acceptance before
+granting access to live respondent data.
 
 ## Email without CMRG's existing provider/domain
 

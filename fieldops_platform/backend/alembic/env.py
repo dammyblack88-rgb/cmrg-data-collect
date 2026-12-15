@@ -10,13 +10,11 @@ config = context.config
 if config.config_file_name:
     fileConfig(config.config_file_name)
 target_metadata = Base.metadata
-production = os.getenv("ENVIRONMENT", "development").lower() == "production"
-migration_database_url = (
-    settings.resolved_database_url
-    if production
-    else os.getenv("MIGRATION_DATABASE_URL") or settings.resolved_database_url
-)
+production = settings.environment.casefold() == "production"
+runtime_database_url = settings.resolved_database_url
+migration_database_url = os.getenv("MIGRATION_DATABASE_URL") or runtime_database_url
 if production:
+    validate_production_database(runtime_database_url)
     validate_production_database(
         migration_database_url,
         require_tls=settings.database_require_tls,

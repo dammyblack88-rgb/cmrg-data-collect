@@ -36,6 +36,7 @@ coverage/
 backups/
 uploads/
 /data/
+/fieldops_platform/data/
 /fieldops_platform/backend/data/
 
 # Editors and operating systems

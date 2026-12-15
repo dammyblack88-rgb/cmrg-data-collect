@@ -2,6 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 import secrets
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -52,6 +53,24 @@ class ProductionSecretTests(unittest.TestCase):
         url = settings.resolved_database_url
         self.assertEqual(make_url(url).password, password)
         validate_production_database(url)
+
+    def test_production_requires_database_url_instead_of_legacy_fields_or_sqlite(self):
+        from app.config import Settings
+
+        with patch.dict("os.environ", {"ENVIRONMENT": "production"}, clear=False):
+            for configuration in (
+                Settings(database_url=None),
+                Settings(
+                    database_url=None,
+                    database_host="db.example.test",
+                    database_name="fieldops",
+                    database_user="fieldops",
+                    database_password="synthetic-test-password",
+                ),
+            ):
+                with self.subTest(database_host=configuration.database_host):
+                    with self.assertRaisesRegex(RuntimeError, "Production requires DATABASE_URL"):
+                        configuration.resolved_database_url
 
     def test_standard_managed_postgres_url_uses_psycopg_and_preserves_tls(self):
         from app.config import Settings, validate_production_database

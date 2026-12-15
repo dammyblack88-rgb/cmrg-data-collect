@@ -1,5 +1,6 @@
 x-api-environment: &api-environment
   ENVIRONMENT: production
+  DEBUG: "false"
   SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the protected .env}
   OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in the protected .env}
   PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set the real HTTPS PUBLIC_APP_URL}

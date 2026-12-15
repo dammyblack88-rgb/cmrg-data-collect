@@ -19,11 +19,7 @@ services:
     restart: "no"
     command: ["alembic", "upgrade", "head"]
     environment:
-      DATABASE_HOST: db
-      DATABASE_PORT: 5432
-      DATABASE_NAME: fieldops
-      DATABASE_USER: fieldops
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATABASE_URL: postgresql+psycopg://fieldops:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/fieldops
       DATA_DIR: /data
       ENVIRONMENT: ${ENVIRONMENT:-production}
     volumes:
@@ -36,11 +32,7 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
-      DATABASE_HOST: db
-      DATABASE_PORT: 5432
-      DATABASE_NAME: fieldops
-      DATABASE_USER: fieldops
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATABASE_URL: postgresql+psycopg://fieldops:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/fieldops
       DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-5}
       DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-5}
       DATABASE_POOL_TIMEOUT_SECONDS: ${DATABASE_POOL_TIMEOUT_SECONDS:-30}
@@ -48,6 +40,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: "false"
       OWNER_EMAIL: ${OWNER_EMAIL:-}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       REGISTRATION_ADMIN_EMAIL: ${REGISTRATION_ADMIN_EMAIL:-}
@@ -74,7 +67,7 @@ services:
       COUNTRY_ACCESS_EMERGENCY_BYPASS: ${COUNTRY_ACCESS_EMERGENCY_BYPASS:-false}
       BOOTSTRAP_ADMIN_TOKEN: ${BOOTSTRAP_ADMIN_TOKEN:-}
       ALLOW_PUBLIC_WORKSPACE_REGISTRATION: ${ALLOW_PUBLIC_WORKSPACE_REGISTRATION:-false}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set exact trusted HTTPS browser origins}
       UPLOAD_DIR: /data/media
       BACKUP_DIR: /data/backups
       ODK_CENTRAL_URL: ${ODK_CENTRAL_URL:-}
@@ -107,11 +100,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.backup_scheduler"]
     environment:
-      DATABASE_HOST: db
-      DATABASE_PORT: 5432
-      DATABASE_NAME: fieldops
-      DATABASE_USER: fieldops
-      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATABASE_URL: postgresql+psycopg://fieldops:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/fieldops
       DATA_DIR: /data
       DATABASE_POOL_SIZE: 1
       DATABASE_MAX_OVERFLOW: 0

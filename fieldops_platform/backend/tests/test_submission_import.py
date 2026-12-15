@@ -200,10 +200,11 @@ class SubmissionImportTests(unittest.TestCase):
         self.assertEqual(rows[0].cells[0], "LAGOS")
 
     def test_authorized_import_is_idempotent_and_audited(self):
+        submission_date = datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S").upper()
         content = (
             "Submission Date,Username,Duration,audio1,audio2,State,Region,"
             "Retailer's Code,GP-Latitude,GP-Longitude,GP-Accuracy,KEY\n"
-            "20-NOV-2026 10:00:00,field-user,120,local-demo-audio/one.wav,,"
+            f"{submission_date},field-user,120,local-demo-audio/one.wav,,"
             "LAGOS,Lagos,R-LG148,6.7190623,3.4023109,4.8,uuid:row-one\n"
         ).encode()
         upload = {"file": ("sample.csv", content, "text/csv")}

@@ -9,5 +9,29 @@ export default defineConfig({
   port:5173,
   proxy:{'/api':{target:apiProxyTarget,changeOrigin:true,ws:true}},
  },
- build:{outDir:'dist'},
+ build:{
+  outDir:'dist',
+  rollupOptions:{
+   output:{
+    manualChunks(id){
+     if (!id.includes("node_modules")) return undefined;
+     if (id.includes("/recharts/")) return "charts-recharts";
+     if (
+      id.includes("/d3-") ||
+      id.includes("/victory-vendor/")
+     ) return "charts-d3";
+     if (id.includes("/leaflet/") || id.includes("/react-leaflet/")) return "maps";
+     if (id.includes("/jspdf-autotable/")) return "pdf-table";
+     if (id.includes("/jspdf/")) return "pdf-core";
+     if (id.includes("/html2canvas/")) return "pdf-capture";
+     if (id.includes("/dompurify/")) return "pdf-sanitize";
+     if (
+      id.includes("/react/") ||
+      id.includes("/react-dom/") ||
+      id.includes("/scheduler/")
+     ) return "vendor-react";
+    },
+   },
+  },
+ },
 });

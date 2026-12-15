@@ -27,16 +27,13 @@ services:
     restart: unless-stopped
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
     environment:
-      DATABASE_HOST: cmrgdc-staging-postgres
-      DATABASE_PORT: 5432
-      DATABASE_NAME: cmrgdc_staging
-      DATABASE_USER: cmrgdc_stage_app
-      DATABASE_PASSWORD: ${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}
+      DATABASE_URL: postgresql+psycopg://cmrgdc_stage_app:${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}@cmrgdc-staging-postgres:5432/cmrgdc_staging
       DATABASE_POOL_SIZE: ${CMRG_STAGING_DATABASE_POOL_SIZE:-5}
       DATABASE_MAX_OVERFLOW: ${CMRG_STAGING_DATABASE_MAX_OVERFLOW:-5}
       DATABASE_POOL_TIMEOUT_SECONDS: ${CMRG_STAGING_DATABASE_POOL_TIMEOUT_SECONDS:-30}
       SECRET_KEY: ${CMRG_STAGING_SECRET_KEY:?Set a unique application secret}
       ENVIRONMENT: production
+      DEBUG: "false"
       OWNER_EMAIL: ${CMRG_STAGING_OWNER_EMAIL:?Set a synthetic staging owner email}
       PUBLIC_APP_URL: ${CMRG_STAGING_PUBLIC_APP_URL:?Set the HTTPS staging URL}
       REGISTRATION_ADMIN_EMAIL: ${CMRG_STAGING_REGISTRATION_ADMIN_EMAIL:?Set a synthetic staging admin email}
@@ -89,11 +86,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.backup_scheduler"]
     environment:
-      DATABASE_HOST: cmrgdc-staging-postgres
-      DATABASE_PORT: 5432
-      DATABASE_NAME: cmrgdc_staging
-      DATABASE_USER: cmrgdc_stage_app
-      DATABASE_PASSWORD: ${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}
+      DATABASE_URL: postgresql+psycopg://cmrgdc_stage_app:${CMRG_STAGING_POSTGRES_PASSWORD:?Set a unique staging database password}@cmrgdc-staging-postgres:5432/cmrgdc_staging
       DATABASE_POOL_SIZE: 1
       DATABASE_MAX_OVERFLOW: 0
       UPLOAD_DIR: /app/uploads

@@ -66,6 +66,7 @@ export default defineRailway((context) => {
       : undefined,
     env: {
       ENVIRONMENT: "production",
+      DEBUG: "false",
       PORT: "8000",
       DATABASE_URL: database.env.DATABASE_URL,
       MIGRATION_DATABASE_URL: database.env.DATABASE_URL,

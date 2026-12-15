@@ -1,6 +1,6 @@
 # CMRG Data Collect — Technical Audit Report
 
-**Audit snapshot:** 24 November 2026  
+**Audit snapshot:** 24–25 November 2026
 **Scope:** `fieldops_platform` source, configuration, migrations, tests, and existing product documentation.  
 **Purpose:** Baseline the current application against SurveyCTO feature families and identify evidence-based production gates.  
 **Important:** This is a source-level audit, not a penetration test, privacy/legal review, independent SurveyCTO certification, production deployment review, or evidence that every workflow has been accepted by field users. SurveyCTO features vary by plan and configuration; confirm requirements against the specific product tier CMRG intends to replace.
@@ -15,7 +15,7 @@ Capabilities below distinguish server recognition, client rendering, and tested 
 
 ## 1. Directory tree (maximum four levels)
 
-Compact tree: files directly inside the named directory are comma-separated; nested directory paths are shown separately. Exclusions: `.git`, `node_modules`, `.venv`, `build`, and `.dart_tool`. Other present cache/generated/runtime directories are shown where they fall within the depth limit. The tree describes names only; no local database, secret, media, or signing-key contents were inspected.
+The overview below is followed by a complete inventory of tracked files through depth four, grouped by directory. Exclusions: `.git`, `node_modules`, `.venv`, `build`, and `.dart_tool`. The tree describes names only; no local database, secret, media, or signing-key contents were inspected.
 
 ```text
 fieldops_platform/
@@ -55,6 +55,50 @@ fieldops_platform/
 ├── docker-compose.yml, docker-compose.external-postgres.yml, docker-compose.staging.isolated.yml, docker-compose.staging.mailpit.yml
 └── BUILD_VERIFICATION.md, CHANGELOG.md, CLAUDE_HANDOFF.md, CMRG_ACCEPTANCE_CHECKLIST.md, CMRG_HANDOVER_READINESS_REPORT.md, COMPANY_PLATFORM_HANDOVER_POLICY.md, CROSS_PLATFORM_COMPATIBILITY_MATRIX.md, DATABASE_HOSTING_DECISION_2026-11-20.md, DEPENDENCY_SBOM.cdx.json, DEVELOPMENT_STATUS.md, FABLE_HANDOFF.md, FLUTTER_INTEGRATION_ARCHITECTURE.md, IDENTITY_CAPTURE_POLICY.md, LICENCE_AND_SECURITY_AUDIT.md, MAP_PROVIDER_POLICY.md, OPEN_SOURCE_CANDIDATES.md, OPEN_SOURCE_INTEGRATION_PROPOSAL.md, OPEN_SOURCE_PROOF_OF_CONCEPT_PLAN.md, PLATFORM_ADOPTION_DECISION_2026-11-20.md, POSTGRESQL_STAGING_MIGRATION_0016.md, PROJECT_SCOPE.md, RAILWAY_DEPLOYMENT.md, README.md, SAMUEL_VIRTUALSHARE_HANDOVER.md, SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md, STAGING_ACCEPTANCE_CHECKLIST.md, STAGING_DEPLOYMENT_RUNBOOK.md, SURVEYCTO_COMPARISON.md, SURVEYCTO_FEATURE_REUSE_MATRIX.md, WORK_QUEUE.md, TECHNICAL_AUDIT_REPORT.md
 ```
+
+### Complete tracked file inventory (depth ≤4)
+
+Files in each directory are listed explicitly; directory names are paths relative to `fieldops_platform/`.
+
+```text
+./: .env.example, .env.external-postgres.example, .env.staging.example, .env.staging.isolated.example, .gitignore, BUILD_VERIFICATION.md, CHANGELOG.md, CLAUDE_HANDOFF.md, CMRG_ACCEPTANCE_CHECKLIST.md, CMRG_HANDOVER_READINESS_REPORT.md, COMPANY_PLATFORM_HANDOVER_POLICY.md, CROSS_PLATFORM_COMPATIBILITY_MATRIX.md, DATABASE_HOSTING_DECISION_2026-11-20.md, DEPENDENCY_SBOM.cdx.json, DEVELOPMENT_STATUS.md, FABLE_HANDOFF.md, FLUTTER_INTEGRATION_ARCHITECTURE.md, IDENTITY_CAPTURE_POLICY.md, LICENCE_AND_SECURITY_AUDIT.md, MAP_PROVIDER_POLICY.md, OPEN_SOURCE_CANDIDATES.md, OPEN_SOURCE_INTEGRATION_PROPOSAL.md, OPEN_SOURCE_PROOF_OF_CONCEPT_PLAN.md, PLATFORM_ADOPTION_DECISION_2026-11-20.md, POSTGRESQL_STAGING_MIGRATION_0016.md, PROJECT_SCOPE.md, RAILWAY_DEPLOYMENT.md, README.md, SAMUEL_VIRTUALSHARE_HANDOVER.md, SMTP_AND_COUNTRY_ACCESS_RUNBOOK.md, STAGING_ACCEPTANCE_CHECKLIST.md, STAGING_DEPLOYMENT_RUNBOOK.md, SURVEYCTO_COMPARISON.md, SURVEYCTO_FEATURE_REUSE_MATRIX.md, TECHNICAL_AUDIT_REPORT.md, WORK_QUEUE.md, docker-compose.external-postgres.yml, docker-compose.staging.isolated.yml, docker-compose.staging.mailpit.yml, docker-compose.yml
+.github/: copilot-instructions.md
+.railway/: package-lock.json, package.json, railway.ts
+backend/: .dockerignore, .env.example, Dockerfile, alembic.ini, requirements.txt
+backend/alembic/: env.py
+backend/alembic/versions/: 0001_baseline_metadata.py, 0002_tracking_enabled.py, 0003_submission_review.py, 0004_workspace_invitation_security.py, 0005_projects_registry.py, 0006_project_assignments.py, 0007_submission_gps_timestamp.py, 0008_user_token_version.py, 0009_immutable_form_versions.py, 0010_idempotent_media_uploads.py, 0011_registration_approval.py, 0012_field_incidents.py, 0013_assignment_instructions.py, 0014_location_history_project_boundaries.py, 0015_human_review_identity.py, 0016_questionnaire_draft_approval.py, 0017_project_memberships.py, 0018_submission_timing_evidence.py, 0019_country_access_policy.py, 0020_staff_invitations.py, 0021_field_messenger.py, 0022_messenger_submission_reference.py, 0023_media_transcripts.py, 0024_scalability_indexes.py, 0025_security_controls.py, 0026_audio_review_status.py
+backend/app/: __init__.py, answer_validation.py, auth_protection.py, backup_crypto.py, backup_restore.py, backup_scheduler.py, backup_service.py, config.py, country_access.py, db.py, email_service.py, import_service.py, main.py, models.py, questionnaire_ai_settings.py, questionnaire_generation.py, questionnaire_schema.py, rate_limit.py, runtime_secrets.py, schemas.py, security.py, security_controls.py, transcription_service.py, verification.py, xlsform.py, xlsform_export.py, xlsform_expression.py
+backend/scripts/: load_test_projects.py
+backend/tests/: test_answer_validation.py, test_backup_restore.py, test_backup_scheduler.py, test_config.py, test_country_access.py, test_country_access_api.py, test_email_service.py, test_geofence_verification.py, test_geojson_boundary.py, test_migration_environment.py, test_production_startup.py, test_questionnaire_ai_settings.py, test_questionnaire_generation.py, test_questionnaire_schema.py, test_railway_auth.py, test_railway_routes.py, test_rate_limit.py, test_runtime_secrets.py, test_schemas.py, test_security_controls.py, test_shared_expression_vectors.py, test_submission_import.py, test_transcription_service.py, test_xlsform.py, test_xlsform_export.py
+deploy/: Caddyfile, RAILWAY_DEPLOYMENT.md, README.md, install_ubuntu.sh, mailpit-entrypoint.sh, mailpit.Dockerfile, migrate_cmrg.sh, restore_cmrg.sh
+flutter_app/: .gitignore, .metadata, README.md, analysis_options.yaml, pubspec.lock, pubspec.yaml
+flutter_app/android/: .gitignore, build.gradle.kts, gradle.properties, key.properties.example, settings.gradle.kts
+flutter_app/android/app/: build.gradle.kts
+flutter_app/ios/: .gitignore
+flutter_app/ios/Flutter/: AppFrameworkInfo.plist, Debug.xcconfig, Release.xcconfig
+flutter_app/ios/Runner/: AppDelegate.swift, Info.plist, Runner-Bridging-Header.h, SceneDelegate.swift
+flutter_app/ios/Runner.xcodeproj/: project.pbxproj
+flutter_app/ios/Runner.xcworkspace/: contents.xcworkspacedata
+flutter_app/ios/RunnerTests/: RunnerTests.swift
+flutter_app/lib/: app.dart, field_messenger_screen.dart, identity_verification_screen.dart, main.dart
+flutter_app/lib/data/: audio_capture.dart, cached_offline_database_provider.dart, cmrg_api.dart, drift_field_messenger_store.dart, drift_identity_capture_outbox_store.dart, drift_interview_draft_store.dart, drift_location_history_store.dart, drift_offline_collection_store.dart, drift_offline_media_outbox_store.dart, drift_offline_session_store.dart, drift_submission_outbox_store.dart, drift_submitted_interview_archive_store.dart, field_messenger_store.dart, identity_capture_outbox.dart, identity_capture_sync_service.dart, interview_draft_store.dart, interview_timing.dart, location_sync_service.dart, location_tracking.dart, messenger_socket_io.dart, messenger_socket_stub.dart, messenger_sync_service.dart, models.dart, native_offline_collection_store_io.dart, native_offline_collection_store_stub.dart, offline_collection_store.dart, offline_database.dart, offline_database.g.dart, offline_database_key_store.dart, offline_field_export.dart, offline_media_outbox.dart, offline_session_store.dart, picked_media_cleanup.dart, picked_media_cleanup_io.dart, picked_media_cleanup_stub.dart, project_access_code.dart, submission_outbox.dart, submission_sync_service.dart, submitted_interview_archive.dart, xlsform_expression.dart
+flutter_app/lib/map/: field_map_screen.dart, offline_map_policy.dart
+flutter_app/test/: audio_capture_test.dart, cmrg_api_test.dart, cmrg_brand_logo_test.dart, drift_interview_draft_store_test.dart, drift_location_history_store_test.dart, drift_offline_collection_store_test.dart, drift_offline_media_outbox_store_test.dart, drift_offline_session_store_test.dart, drift_submission_outbox_store_test.dart, field_guide_dialog_test.dart, field_telemetry_header_test.dart, identity_capture_outbox_store_test.dart, identity_capture_sync_service_test.dart, identity_capture_widget_test.dart, interview_timing_test.dart, location_sync_service_test.dart, messenger_sync_service_test.dart, offline_collection_store_test.dart, offline_database_key_store_test.dart, offline_field_export_test.dart, offline_map_policy_test.dart, project_access_code_test.dart, splash_screen_test.dart, submission_sync_service_test.dart, widget_test.dart, xlsform_expression_test.dart
+flutter_app/web/: favicon.png, index.html, manifest.json
+flutter_app/web/icons/: Icon-192.png, Icon-512.png, Icon-maskable-192.png, Icon-maskable-512.png
+flutter_app/windows/: .gitignore, CMakeLists.txt
+flutter_app/windows/flutter/: CMakeLists.txt, generated_plugin_registrant.cc, generated_plugin_registrant.h, generated_plugins.cmake
+flutter_app/windows/runner/: CMakeLists.txt, Runner.rc, flutter_window.cpp, flutter_window.h, main.cpp, resource.h, runner.exe.manifest, utils.cpp, utils.h, win32_window.cpp, win32_window.h
+frontend/: .dockerignore, Dockerfile, Dockerfile.staging, index.html, nginx.conf, nginx.staging.conf, package-lock.json, package.json, vite.config.js
+frontend/public/: icon.svg, manifest.json, market-interview.jpg, robots.txt, sw.js
+frontend/src/: AccessRequestManager.jsx, AnalysisCenter.jsx, App.jsx, AssignmentInstructions.jsx, AuthPage.jsx, AuthenticationPage.jsx, BackgroundVideo.jsx, CmrgBrandLogo.jsx, CommandCenter.css, ExportCenter.jsx, FieldGuide.jsx, FieldIncidentReport.jsx, FieldIncidents.css, FieldMessenger.css, FieldMessenger.jsx, HelpAssistant.css, HelpAssistant.jsx, InstallPage.jsx, IntroSplash.jsx, MarketingLandingPage.css, MarketingLandingPage.jsx, OfflineKeySettings.jsx, ProjectOperationsPanel.jsx, ResearchCharts.css, ResearchCharts.jsx, SituationRoom.css, SituationRoom.jsx, SituationRoomCharts.css, SituationRoomLocation.css, SituationRoomMap.css, StaffDirectoryManager.jsx, StaffInvitationAccept.jsx, SubmissionMediaReview.css, SubmissionMediaReview.jsx, analysisData.js, cmrg-theme.css, gpsCapture.js, helpAssistant.js, installPlatform.mjs, interviewClock.js, main.jsx, mediaSync.js, offlineCrypto.js, offlineKeyVault.js, offlineMedia.js, offlineStore.js, questionnaireBuilder.js, submissionRecovery.js, style.css, xlsformEngine.js
+frontend/tests/: analysisData.test.mjs, gpsCapture.test.mjs, helpAssistant.test.mjs, installPlatform.test.mjs, interviewClock.test.mjs, mediaSync.test.mjs, offlineCrypto.test.mjs, offlineMedia.test.mjs, offlineStore.test.mjs, questionnaireBuilder.test.mjs, serviceWorker.test.mjs, submissionRecovery.test.mjs, xlsformEngine.test.mjs
+scripts/: generate-dependency-sbom.mjs, start_cmrg_linux.sh, start_cmrg_windows.ps1, validate_env.py
+shared_fixtures/: complex_questionnaire_schema.json, questionnaire_expression_vectors.json
+staging-init/: 01-create-app-role.sql
+```
+
+Additional ignored/untracked runtime or generated items were present at audit time, including local `.env.staging` and runtime data/database files, Flutter signing material, and frontend build output. They are intentionally omitted from the tracked file inventory; contents were not inspected.
 
 ## 2. Technology stack and dependencies
 
@@ -210,6 +254,17 @@ The other five server-recognized values (`video`, `signature`, `file`, `barcode`
 - Audit of tracked configuration filenames found example environment templates, not a tracked production env file. The current worktree also contains ignored/untracked runtime secret and Android signing-key files; their values were not inspected. Keep these out of commits, support bundles, and shared reports; rotate credentials if any were ever exposed.
 - **Privacy finding (release blocker):** the tracked work queue contains what appear to be real field respondent/enumerator personal data. This report deliberately reproduces none of it. Before distributing the repository or using it for production, replace those records with synthetic fixtures, review the repository history/remotes for exposure, and follow CMRG's incident/retention process. Add automated PII/secrets checks to prevent recurrence.
 
+**Repository privacy follow-up — 14 December 2026:** The current worktree's
+work queue no longer matches the email, phone, or precise-coordinate checks
+used for this review. The committed version still contains phone-like and
+coordinate-like records, and that commit is present on the private GitHub
+repository. Values were not inspected or reproduced. Treat this as a potential
+privacy incident until CMRG's data owner confirms whether the sample was real.
+Do not rewrite or force-push shared history without incident-owner approval and
+coordination with repository collaborators. A regression test now rejects
+these common patterns in the current work queue; it is not a comprehensive PII
+scanner.
+
 ### Export/import formats
 
 - Submission exports: **CSV, Excel/XLSX, JSON, GeoJSON, XML, and ZIP** (filtered CSV plus verified associated media).
@@ -255,6 +310,17 @@ Commands ran against the existing worktree (which already had unrelated tracked 
 - Flutter: `flutter analyze` — **no issues**; `flutter test` — **116 passed**.
 
 Not verified by these commands: deployment against production PostgreSQL, real authenticated multi-role workflows, physical-device behavior, iOS/Xcode build, external SurveyCTO/ODK compatibility, sustained load, multi-replica operation, production backup/restore, provider delivery, incident response, or independent security review. Repository handover/release checklists already identify several of these as open gates.
+
+### Railway staging status check — 25 November 2026
+
+Read-only Railway CLI status and public HTTP probes found that a staging project and domains exist, but **the app is not ready to share for CMRG testing**:
+
+- The staging PostgreSQL service reports `SUCCESS` and its volume is ready.
+- The latest API, web, and Mailpit deployments report `FAILED`; their app replicas are stopped.
+- The generated web domain `https://web-staging-0a3cc857.up.railway.app/` and API health route `https://api-staging-03ea1b95.up.railway.app/api/health` both returned HTTP 404 in the probe. An active domain/DNS record is not proof of a running app.
+- The deployment failure cause has not been established. No Railway project linking, environment/configuration mutation, log inspection, or redeploy was performed during this check.
+
+Do not send either URL to testers yet. First inspect the failed deployment in Railway, correct the root cause, redeploy staging, and verify web returns the expected app and `/api/health` returns success. Then run the synthetic-account acceptance checklist before inviting CMRG.
 
 ## Bottom line
 
