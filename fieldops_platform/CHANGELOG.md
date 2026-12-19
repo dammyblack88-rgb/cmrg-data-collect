@@ -1,4 +1,11 @@
-## Questionnaire repeat and XLSForm runtime — 19 November 2026
+# Changelog
+
+## 2026-12-19
+
+- Payouts: two-person batch approval, immutable paid items, hold/release, per-enumerator bank CSV, masked bank details, admin-audited money events (migration 0028).
+- Added client/study/wave/project-wave APIs, finance roster, and a Payouts tab.
+- Raw/cleaned exports: formula-safe, metadata-collision-safe, optional `form_version_id` column pinning.
+- Tests: backend 224 passing (+22), frontend 77 passing (+6); PostgreSQL 16 migration and concurrency verified.
 
 - Added fixed and expression-driven dynamic repeat rows to Flutter's existing assigned-questionnaire screen, including nested repeats, mixed normal/repeat groups, row add/remove controls, and `repeat-name: [row-map, ...]` answer serialization.
 - Added a bounded Dart XLSForm evaluator for `${name}`, current `.`, `position()`, boolean/arithmetic/comparison operators, selection/count/coalescing, numeric/string helpers, and basic date functions. Relevance, required expressions, constraints, calculations, and dynamic choice filters now update as answers change.

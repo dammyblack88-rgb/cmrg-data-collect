@@ -32,7 +32,6 @@ Future<void> main() async {
       locationHistoryStore: offlineStores?.locationHistoryStore,
       ensureOfflineKey: offlineStores?.ensureOfflineKey,
       readOfflineKey: offlineStores?.readOfflineKey,
-      fieldMessengerStore: offlineStores?.fieldMessengerStore,
       offlineSessionStore: offlineStores?.offlineSessionStore,
       themeModeStore: const SecureAppThemeModeStore(),
     ),

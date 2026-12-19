@@ -529,6 +529,81 @@
   letter-spacing: 0.08em;
 }
 
+.app > header {
+  padding-inline: 12px;
+}
+
+.app .brand-title {
+  max-width: calc(100vw - 190px);
+}
+
+.app .brand-title b {
+  max-width: 120px;
+}
+
+.app .header-actions {
+  gap: 2px;
+}
+
+.app .header-actions button {
+  min-width: 32px;
+  padding: 7px 6px;
+}
+
+.app > main.content {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding-inline: 12px;
+}
+
+.app .tile-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.app .tile,
+.app .panel,
+.app .form-row,
+.app .question,
+.app .repeat,
+.app .assignment-box {
+  min-width: 0;
+}
+
+.app .form-row,
+.app .section-head,
+.app .builder-actions,
+.app .builder-controls,
+.app .actions {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.app .form-row > *,
+.app .actions > *,
+.app .builder-actions > * {
+  width: 100%;
+}
+
+.app .builder-controls label,
+.app .project-operations-content .form-row {
+  width: 100%;
+  min-width: 0;
+}
+
+.app .repeat-scroll,
+.app .answer-preview,
+.app .audit-log-list,
+.app .situation-feed-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.app .repeat table,
+.app .situation-feed-table {
+  min-width: 620px;
+}
+
 .app .situation-stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
@@ -854,6 +929,99 @@
     display: block;
   }
 
+  .app > header {
+    height: auto;
+    min-height: 68px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .app .brand-title {
+    min-width: 0;
+  }
+
+  .app .brand-title b,
+  .app .brand-title small {
+    overflow-wrap: anywhere;
+  }
+
+  .app .header-actions {
+    margin-left: auto;
+  }
+
+  .app .menu {
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .app > .gpsbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .app > header {
+    height: auto;
+    min-height: 68px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .app .brand-title {
+    min-width: 0;
+  }
+
+  .app .brand-title b {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app .header-actions {
+    margin-left: auto;
+  }
+
+  .app > header {
+    height: auto;
+    min-height: 68px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .app .brand-title {
+    min-width: 0;
+  }
+
+  .app .brand-title b,
+  .app .brand-title small {
+    overflow-wrap: anywhere;
+  }
+
+  .app .header-actions {
+    flex: 0 0 auto;
+  }
+
+  .app .header-actions button {
+    min-width: 36px;
+  }
+
+  .app .menu {
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .app > .gpsbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
   .app > nav {
     position: static;
     display: flex;
@@ -891,6 +1059,168 @@
 }
 
 @media (max-width: 600px) {
+  .app > header {
+    padding-inline: 12px;
+  }
+
+  .app .brand-title {
+    max-width: calc(100vw - 190px);
+  }
+
+  .app .brand-title b {
+    display: block;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app .header-actions {
+    gap: 2px;
+  }
+
+  .app .header-actions button {
+    min-width: 32px;
+    padding: 7px 6px;
+  }
+
+  .app > main.content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding-inline: 12px;
+  }
+
+  .app .tile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .app .tile,
+  .app .panel,
+  .app .form-row,
+  .app .question,
+  .app .repeat,
+  .app .assignment-box {
+    min-width: 0;
+  }
+
+  .app .form-row,
+  .app .section-head,
+  .app .builder-actions,
+  .app .builder-controls,
+  .app .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .app .form-row > *,
+  .app .actions > *,
+  .app .builder-actions > * {
+    width: 100%;
+  }
+
+  .app .builder-controls label,
+  .app .project-operations-content .form-row {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .app .repeat-scroll,
+  .app .answer-preview,
+  .app .audit-log-list,
+  .app .situation-feed-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .app .repeat table,
+  .app .situation-feed-table {
+    min-width: 620px;
+  }
+
+  .app > header {
+    padding-inline: 12px;
+  }
+
+  .app .brand-title {
+    max-width: calc(100vw - 190px);
+  }
+
+  .app .brand-title b {
+    display: block;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app .header-actions {
+    gap: 2px;
+  }
+
+  .app .header-actions button {
+    min-width: 32px;
+    padding: 7px 6px;
+  }
+
+  .app > main.content,
+  .app .content {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding-inline: 12px;
+  }
+
+  .app .tile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .app .tile {
+    min-width: 0;
+  }
+
+  .app .panel,
+  .app .form-row,
+  .app .question,
+  .app .repeat,
+  .app .assignment-box {
+    min-width: 0;
+  }
+
+  .app .form-row,
+  .app .section-head,
+  .app .builder-actions,
+  .app .builder-controls,
+  .app .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .app .form-row > *,
+  .app .actions > *,
+  .app .builder-actions > * {
+    width: 100%;
+  }
+
+  .app .builder-controls label,
+  .app .project-operations-content .form-row {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .app .repeat-scroll,
+  .app .answer-preview,
+  .app .audit-log-list,
+  .app .situation-feed-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .app .repeat table,
+  .app .situation-feed-table {
+    min-width: 620px;
+  }
+
   .app .situation-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1572,4 +1902,51 @@
   .app .situation-review-panel {
     display: block;
   }
+}
+
+.app .bulk-import-preview {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.app .bulk-import-preview .table-scroll {
+  width: 100%;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid #e2e6ec;
+  border-radius: 8px;
+}
+
+.app .bulk-import-preview table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.app .bulk-import-preview .error-row td {
+  background: #fff7f8;
+  color: #8b2635;
+}
+
+.app .bulk-import-preview th,
+.app .bulk-import-preview td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #edf0f4;
+  text-align: left;
+  vertical-align: top;
+}
+
+.app .bulk-import-preview th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f7f8fa;
+  color: #4c596b;
+}
+
+.app .bulk-import-preview .error-row td {
+  background: #fff7f8;
+  color: #8b2635;
 }

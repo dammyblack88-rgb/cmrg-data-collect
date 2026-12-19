@@ -11,6 +11,30 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 class MigrationEnvironmentTests(unittest.TestCase):
+    def test_production_migration_requires_runtime_database_url(self):
+        with tempfile.TemporaryDirectory(prefix="cmrg-production-migration-config-") as directory:
+            environment = os.environ.copy()
+            environment.update({
+                "MIGRATION_DATABASE_URL": "sqlite:///" + (Path(directory) / "migration.sqlite").as_posix(),
+                "ENVIRONMENT": "production",
+                "DATA_DIR": str(Path(directory) / "data"),
+                "SECRETS_FILE": str(Path(directory) / "data" / ".secrets.json"),
+                "PYTHONPATH": str(BACKEND_DIR),
+            })
+            environment.pop("DATABASE_URL", None)
+
+            result = subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=BACKEND_DIR,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Production requires DATABASE_URL", result.stderr)
+
     def test_explicit_migration_database_url_overrides_runtime_database_url(self):
         with tempfile.TemporaryDirectory(prefix="cmrg-migration-target-") as directory:
             runtime_database = Path(directory) / "runtime.sqlite"
@@ -46,7 +70,7 @@ class MigrationEnvironmentTests(unittest.TestCase):
                 revision = connection.execute(
                     "SELECT version_num FROM alembic_version"
                 ).fetchone()[0]
-                self.assertEqual(revision, "0026_audio_review_status")
+                self.assertEqual(revision, "0028_payout_approval")
                 tables = {
                     row[0]
                     for row in connection.execute(

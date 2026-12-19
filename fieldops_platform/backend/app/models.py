@@ -195,6 +195,7 @@ class Project(Base):
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    wave_id: Mapped[int | None] = mapped_column(ForeignKey("study_waves.id"), nullable=True, index=True)
     project_code: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(240), index=True)
     description: Mapped[str] = mapped_column(String(2000), default="")
@@ -223,6 +224,7 @@ class Submission(Base):
     __tablename__ = "submissions"
     __table_args__ = (
         UniqueConstraint("organization_id", "instance_id", name="uq_org_instance"),
+        UniqueConstraint("organization_id", "idempotency_key", name="uq_org_submission_idempotency"),
         Index("ix_submissions_org_created_at", "organization_id", "submitted_at"),
         Index("ix_submissions_project_status", "project_id", "review_status"),
         Index("ix_submissions_enumerator_project", "enumerator_id", "project_id"),
@@ -255,6 +257,13 @@ class Submission(Base):
     review_status: Mapped[str] = mapped_column(String(20), default="pending")
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     review_note: Mapped[str] = mapped_column(String(2000), default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    server_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    claimed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    flag_reason: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    resolution_note: Mapped[str] = mapped_column(String(2000), default="", server_default="")
+    duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("submissions.id"), nullable=True)
 
 class LocationPing(Base):
     __table_args__ = (
@@ -588,3 +597,122 @@ class MessengerMessageRead(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey("messenger_messages.id"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CmrClient(Base):
+    __tablename__ = "cmrg_clients"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", name="uq_cmrg_client_org_code"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(240))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Study(Base):
+    __tablename__ = "studies"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "study_code", name="uq_study_org_code"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("cmrg_clients.id"), index=True)
+    study_code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(240))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Wave(Base):
+    __tablename__ = "study_waves"
+    __table_args__ = (
+        UniqueConstraint("study_id", "wave_code", name="uq_study_wave_code"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id"), index=True)
+    wave_code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(240))
+    rate_per_submission_ngn: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FieldOverride(Base):
+    __tablename__ = "field_overrides"
+    __table_args__ = (
+        UniqueConstraint(
+            "submission_id", "question_code", "edited_at",
+            name="uq_field_override_event",
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"), index=True)
+    question_code: Mapped[str] = mapped_column(String(200))
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str] = mapped_column(Text)
+    edited_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    edited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SupervisorContactLog(Base):
+    __tablename__ = "supervisor_contact_logs"
+    __table_args__ = (
+        Index("ix_supervisor_contact_submission_created", "submission_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str] = mapped_column(Text)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EnumeratorBankDetails(Base):
+    __tablename__ = "enumerator_bank_details"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    bank_name: Mapped[str] = mapped_column(String(160))
+    bank_code: Mapped[str] = mapped_column(String(20))
+    account_number: Mapped[str] = mapped_column(String(10))
+    account_name: Mapped[str] = mapped_column(String(240))
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PayoutBatch(Base):
+    __tablename__ = "payout_batches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id"), nullable=True)
+    wave_id: Mapped[int | None] = mapped_column(ForeignKey("study_waves.id"), nullable=True)
+    # "unpaid" = awaiting a second administrator's approval (legacy value kept
+    # so existing rows stay valid); then "approved"; then "completed".
+    status: Mapped[str] = mapped_column(String(16), default="unpaid")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PayoutItem(Base):
+    __tablename__ = "payout_items"
+    __table_args__ = (
+        UniqueConstraint("submission_id", name="uq_payout_item_submission"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("payout_batches.id"), index=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id"), index=True)
+    enumerator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    amount_ngn: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="unpaid")
+    held_reason: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    payment_reference: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    paid_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

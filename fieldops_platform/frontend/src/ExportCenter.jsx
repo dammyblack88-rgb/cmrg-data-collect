@@ -124,13 +124,16 @@ export default function ExportCenter({
     <section className="panel" aria-labelledby="export-center-title">
       <h3 id="export-center-title">Data export centre</h3>
       <p className="muted">
-        Download workspace-authorized submissions as CSV, Excel, JSON, GeoJSON
-        XML, or a ZIP bundle containing the filtered CSV and verified media.
+        Download workspace-authorized submissions as CSV, Excel, JSON, GeoJSON,
+        XML, SPSS, Stata, or a ZIP bundle containing the filtered CSV and verified media.
         Date filters use inclusive UTC calendar dates. Respondent
         answers may contain sensitive data; store exports only in approved
         locations. Download a questionnaire codebook for variable labels and
-        coded choice values; numeric analysis reports flag potential outliers
-        without modifying source responses.
+        coded choice values. SPSS and Stata files include labeled single-choice
+        codes and one selected/not-selected variable per multiple-choice option.
+        Repeated groups, media references, and structured answers remain JSON
+        text and may need reshaping before analysis. Numeric analysis reports
+        flag potential outliers without modifying source responses.
       </p>
       <div className="builder-controls">
         <label>
@@ -215,11 +218,10 @@ export default function ExportCenter({
         <section className="panel" aria-labelledby="submission-import-title">
           <h4 id="submission-import-title">Upload / import CSV or Excel data</h4>
           <p className="muted">
-            Import SurveyCTO-style submission files into the selected project.
+            Import compatible CSV or Excel submission files into the selected project.
             Source columns are retained as labeled fields; GPS, repeated
             coordinates, missing audio references and interviewer metadata are
-            checked locally. External SurveyCTO references are scrubbed; this
-            import does not upload audio binaries.
+            checked locally. This import does not upload audio binaries.
           </p>
           <label className="upload">
             {uploading ? 'Importing…' : 'Choose CSV or XLSX file'}
@@ -246,7 +248,7 @@ export default function ExportCenter({
               <p className="muted">
                 Mapped columns: {Object.entries(importResult.mapped_columns || {})
                   .map(([category, column]) => `${category.replaceAll('_', ' ')} → ${column}`)
-                  .join(' · ') || 'No recognized SurveyCTO columns'}
+                  .join(' · ') || 'No recognized import columns'}
               </p>
               {importResult.quality_flag_counts?.length > 0 && (
                 <ul>
@@ -276,6 +278,12 @@ export default function ExportCenter({
         </button>
         <button className="secondary" onClick={() => exportData('geojson')}>
           Download GeoJSON
+        </button>
+        <button className="secondary" onClick={() => exportData('sav')}>
+          Download SPSS (.sav)
+        </button>
+        <button className="secondary" onClick={() => exportData('dta')}>
+          Download Stata (.dta)
         </button>
         <button className="secondary" onClick={() => exportData('xml')}>
           Download XML

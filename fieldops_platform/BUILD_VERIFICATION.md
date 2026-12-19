@@ -1,5 +1,13 @@
 # Build verification — CMRG Data Collect v1.4.0 development build
 
+## Continuous integration
+
+The root `.github/workflows/ci.yml` runs the backend test suite, frontend tests
+and production build, and Flutter analysis and tests on pushes, pull requests,
+and manual dispatch. It has read-only repository permissions and does not
+deploy. A green run is necessary but does not replace the isolated PostgreSQL,
+privacy/security, backup/restore, or physical-device acceptance gates below.
+
 ## Research analytics and reporting increment — 20 November 2026
 
 - Backend: `python -m pytest -q` — **119 passed, 44 subtests passed**.

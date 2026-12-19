@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import BackgroundVideo from './BackgroundVideo.jsx';
 import CmrgBrandLogo from './CmrgBrandLogo.jsx';
 import HelpAssistant from './HelpAssistant.jsx';
@@ -14,10 +14,12 @@ const workflow = [
 ];
 
 const capabilities = [
-  ['Questionnaire studio', 'Build common surveys visually or bring an existing XLSForm into your workflow.'],
-  ['Field collection', 'Give enumerators their assigned questionnaires and a clear way to save interview progress.'],
-  ['Field supervision', 'Review incoming work, quality flags and location reports in one workspace.'],
-  ['Research exports', 'Review and export submitted responses for your analysis process.'],
+  ['Questionnaire authoring', 'Build forms visually, import supported spreadsheet instruments, validate rules and publish reviewed versions.'],
+  ['Offline field collection', 'Keep assigned forms, drafts and queued submissions in the mobile app’s encrypted local store.'],
+  ['Team operations', 'Invite staff with roles, organize project teams and assign questionnaires with targets and deadlines.'],
+  ['Quality and supervision', 'Review submissions, GPS evidence, media and explainable quality flags. Location alone is not proof of identity or presence.'],
+  ['Analysis and exports', 'Explore aggregate charts and prepare CSV, Excel, PDF and geographic outputs for research teams.'],
+  ['Finance controls', 'Prepare approved-submission payout batches with separate administrator approval and bank-instruction exports. No live transfer is initiated.'],
 ];
 
 const departments = [
@@ -72,6 +74,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
           <a href="#platform">Platform</a>
           <a href="#video-stories">Watch CMRG</a>
           <a href="#departments">Our departments</a>
+          <a href="#ownership">Ownership</a>
         </nav>
         <div className="site-actions">
           <button className="site-login" onClick={onLogin}>Sign in</button>
@@ -139,6 +142,24 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
                 <p>{description}</p>
               </article>
             ))}
+          </div>
+        </section>
+
+        <section className="ownership-section" id="ownership" aria-labelledby="ownership-title">
+          <div className="ownership-copy">
+            <p className="site-eyebrow">BUILT FOR CMRG</p>
+            <h2 id="ownership-title">CMRG controls the platform and its operating accounts.</h2>
+            <p>
+              There are no per-user or per-submission software licence fees and no
+              renewal requirement to keep using the application. CMRG owns and pays
+              its hosting, database, storage, domain, backups and any approved
+              third-party services directly. Actual provider charges depend on
+              usage and must be confirmed before purchase.
+            </p>
+          </div>
+          <div className="ownership-note">
+            <strong>No software subscription</strong>
+            <span>Infrastructure and optional external services are separate operating costs—not represented as free.</span>
           </div>
         </section>
 

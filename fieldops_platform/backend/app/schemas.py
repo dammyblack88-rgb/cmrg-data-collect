@@ -36,6 +36,7 @@ ASSIGNABLE_ROLES = (
     "researcher",
     "situation_room_officer",
     "data_analyst",
+    "finance",
     "org_admin",
 )
 
@@ -138,6 +139,7 @@ class AccessRequestReviewIn(BaseModel):
         "researcher",
         "situation_room_officer",
         "data_analyst",
+        "finance",
         "org_admin",
     ] | None = None
     department: str | None = None
@@ -162,6 +164,7 @@ class StaffInvitationIn(BaseModel):
         "researcher",
         "situation_room_officer",
         "data_analyst",
+        "finance",
         "org_admin",
     ]
     department: str
@@ -318,6 +321,7 @@ class InterviewTimingEventIn(BaseModel):
 
 
 class SubmissionIn(BaseModel):
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=100)
     form_id: int = Field(gt=0)
     form_version_id: int | None = Field(default=None, gt=0)
     assignment_id: int | None = Field(default=None, gt=0)
@@ -359,6 +363,84 @@ class SubmissionIn(BaseModel):
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("Interview timing event IDs must be unique")
         return self
+
+
+class SubmissionClaimIn(BaseModel):
+    claim_minutes: int = Field(default=20, ge=5, le=120)
+
+
+class SubmissionResolutionIn(BaseModel):
+    status: Literal["pending", "flagged", "approved", "rejected", "duplicate"]
+    resolution_note: str = Field(min_length=1, max_length=2000)
+    duplicate_of: int | None = Field(default=None, gt=0)
+    contact_channel: Literal["tel", "whatsapp"] | None = None
+    contact_outcome: str = Field(default="", max_length=32)
+    contact_note: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def duplicate_requires_original(self):
+        if self.status == "duplicate" and self.duplicate_of is None:
+            raise ValueError("duplicate_of is required when status is duplicate")
+        return self
+
+
+class FieldOverrideIn(BaseModel):
+    question_code: str = Field(min_length=1, max_length=200)
+    new_value: Any = None
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class BankDetailsIn(BaseModel):
+    bank_name: str = Field(min_length=2, max_length=160)
+    bank_code: str = Field(min_length=1, max_length=20)
+    account_number: str = Field(min_length=10, max_length=10, pattern=r"^\d{10}$")
+    account_name: str = Field(min_length=2, max_length=240)
+
+
+class ClientIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    name: str = Field(min_length=1, max_length=240)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class ProjectWaveIn(BaseModel):
+    wave_id: int | None = Field(default=None, gt=0)  # null detaches the project
+
+
+class PayoutBatchIn(BaseModel):
+    """A payout batch is always tied to one wave, whose rate fixes every amount."""
+    wave_id: int = Field(gt=0)
+
+
+class PayoutMarkPaidIn(BaseModel):
+    payment_reference: str = Field(min_length=1, max_length=160)
+
+    @field_validator("payment_reference")
+    @classmethod
+    def _strip_reference(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("payment_reference must not be blank")
+        return value
+
+
+class PayoutHoldIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip_reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("reason must not be blank")
+        return value
 
 
 class MessengerDirectThreadIn(BaseModel):

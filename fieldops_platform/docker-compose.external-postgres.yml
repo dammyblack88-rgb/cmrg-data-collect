@@ -1,5 +1,6 @@
 x-api-environment: &api-environment
   ENVIRONMENT: production
+  DEBUG: "false"
   SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the protected .env}
   OWNER_EMAIL: ${OWNER_EMAIL:?Set OWNER_EMAIL in the protected .env}
   PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set the real HTTPS PUBLIC_APP_URL}
@@ -107,6 +108,8 @@ services:
       args:
         VITE_API_URL: ${PUBLIC_API_URL:-}
     restart: unless-stopped
+    environment:
+      API_HOST: api
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:

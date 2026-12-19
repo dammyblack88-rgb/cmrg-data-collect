@@ -35,6 +35,9 @@ export default function StaffDirectoryManager({
   const [role, setRole] = useState('enumerator');
   const [department, setDepartment] = useState('Field Operations');
   const [sending, setSending] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importing, setImporting] = useState(false);
 
   const load = async () => {
     try {
@@ -71,6 +74,52 @@ export default function StaffDirectoryManager({
       setError(`Could not send staff invitation: ${error.message}`);
     } finally {
       setSending(false);
+    }
+  };
+
+  const previewImport = async event => {
+    event.preventDefault();
+    if (!importFile) {
+      setError('Choose a CSV or Excel staff file first.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const form = new FormData();
+      form.append('file', importFile);
+      const result = await api('/api/admin/staff-import/preview', {
+        method: 'POST',
+        body: form,
+      });
+      setImportPreview(result);
+      setNotice(`Previewed ${result.rows.length} staff rows: ${result.valid_count} valid and ${result.invalid_count} invalid.`);
+    } catch (error) {
+      setImportPreview(null);
+      setError(`Could not preview staff import: ${error.message}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!importPreview || importPreview.invalid_count > 0) {
+      setError('Correct or remove all invalid rows before confirming this import.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const result = await api('/api/admin/staff-import/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ rows: importPreview.rows }),
+      });
+      setNotice(`Bulk import created ${result.created_count} invitation(s); ${result.sent_count} email(s) sent and ${result.failed_count} delivery(s) need attention.`);
+      setImportFile(null);
+      setImportPreview(null);
+      await load();
+    } catch (error) {
+      setError(`Could not confirm staff import: ${error.message}`);
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -148,6 +197,68 @@ export default function StaffDirectoryManager({
             {sending ? 'Sending invitation…' : 'Send individual invitation'}
           </button>
         </form>
+      </section>
+
+      <section className="panel">
+        <h3>Bulk staff import</h3>
+        <p className="muted">
+          Upload a CSV or Excel file with <code>full_name</code>, <code>email</code>,
+          <code> role</code>, <code>department</code>, and optional <code>phone</code> columns.
+          Preview and correct the file before invitations are created.
+        </p>
+        <form className="auth-form" onSubmit={previewImport}>
+          <label>
+            Staff CSV or Excel file
+            <input
+              type="file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={event => {
+                setImportFile(event.target.files?.[0] || null);
+                setImportPreview(null);
+              }}
+            />
+          </label>
+          <button className="secondary" type="submit" disabled={importing || !importFile}>
+            {importing ? 'Checking…' : 'Preview import'}
+          </button>
+        </form>
+        {importPreview && (
+          <div className="bulk-import-preview">
+            <div className="section-head">
+              <div>
+                <b>{importPreview.filename}</b>
+                <small>{importPreview.valid_count} valid · {importPreview.invalid_count} invalid</small>
+              </div>
+              <button
+                className="primary"
+                type="button"
+                disabled={importing || importPreview.invalid_count > 0}
+                onClick={confirmImport}
+              >
+                {importing ? 'Importing…' : 'Create validated invitations'}
+              </button>
+            </div>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr><th>Row</th><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {importPreview.rows.map(row => (
+                    <tr key={row.row} className={row.valid ? '' : 'error-row'}>
+                      <td>{row.row}</td>
+                      <td>{row.full_name}</td>
+                      <td>{row.email}</td>
+                      <td>{row.role || '—'}</td>
+                      <td>{row.department || '—'}</td>
+                      <td>{row.valid ? 'Valid' : row.errors.join(' ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="panel">

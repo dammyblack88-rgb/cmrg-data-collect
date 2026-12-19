@@ -26,6 +26,7 @@ def _backup_temp_directory() -> str:
     return str(Path(tempfile.gettempdir()) / "cmrg-backups")
 
 class Settings(BaseSettings):
+    environment: str = "development"
     database_url: str | None = None
     database_host: str | None = None
     database_port: int = Field(default=5432, gt=0, le=65535)
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, gt=0, le=100)
     database_max_overflow: int = Field(default=5, ge=0, le=100)
     database_pool_timeout_seconds: int = Field(default=30, gt=0, le=300)
+    debug: bool = False
     jwt_secret: str = Field(
         default_factory=lambda: _runtime_secrets["JWT_SECRET"],
         validation_alias=AliasChoices("JWT_SECRET", "SECRET_KEY"),
@@ -111,6 +113,8 @@ class Settings(BaseSettings):
             if url.drivername == "postgresql":
                 return url.set(drivername="postgresql+psycopg")
             return self.database_url
+        if self.environment.casefold() == "production":
+            raise RuntimeError("Production requires DATABASE_URL; SQLite and split database settings are not allowed")
         if self.database_host:
             if not all((self.database_name, self.database_user, self.database_password)):
                 raise RuntimeError(

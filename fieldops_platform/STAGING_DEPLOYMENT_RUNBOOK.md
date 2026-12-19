@@ -139,6 +139,10 @@ Provision and document these before deployment:
 7. CMRG-approved synthetic test accounts, a representative non-sensitive test
    instrument, and named technical/operational approvers.
 
+`CMRG_STAGING_POSTGRES_PASSWORD` must be a URL-safe 64-character random
+hexadecimal value because Compose constructs the PostgreSQL `DATABASE_URL`
+from it. Keep the bootstrap password separate.
+
 The template's exact variable names are `CMRG_STAGING_RUN_ID`,
 `CMRG_STAGING_WEB_PORT`, `CMRG_STAGING_POSTGRES_PASSWORD`,
 `CMRG_STAGING_POSTGRES_BOOTSTRAP_PASSWORD`,

@@ -183,6 +183,7 @@ class CountryAccessApiTests(unittest.TestCase):
             ).one()
             self.assertEqual(audit.details["verified_admin_country"], "NG")
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_websocket_country_denial_is_audited(self):
         response = self.login(self.admin_email)
         token = response.json()["token"]

@@ -1,4 +1,4 @@
-import asyncio, os, io, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid, hmac, ipaddress, contextvars
+import asyncio, os, io, csv, secrets, string, tempfile, hashlib, mimetypes, re, time, json, logging, base64, binascii, uuid, hmac, ipaddress, contextvars
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta, date
 from urllib.parse import quote, urlsplit
@@ -14,14 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
-from sqlalchemy import String, and_, cast, func, or_, text
+from sqlalchemy import String, and_, case, cast, func, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from .config import settings, validate_odk_central_url, validate_private_access_settings, validate_production_database, validate_production_secret, validate_public_app_url, validate_sms_webhook_url
 from .rate_limit import parse_trusted_proxy_networks, rate_limit_client_ip
 from .db import Base, engine, get_db, SessionLocal
-from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead
-from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireAIProviderSettingsIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn
+from .models import Organization, User, Form, FormVersion, QuestionnaireDraft, Project, ProjectMembership, Assignment, Submission, LocationPing, FieldIncident, AuditLog, AdminAuditLog, AdminMfaChallenge, AdminWebSession, LoginAttemptLockout, MediaAsset, MediaTranscript, IdentityVerification, OtpChallenge, AccessRequest, StaffInvitation, RegistrationRequestEvent, PasswordResetToken, CountryAccessPolicy, CountryAccessException, MessengerThread, MessengerThreadMember, MessengerMessage, MessengerMessageRead, CmrClient, Study, Wave, FieldOverride, SupervisorContactLog, EnumeratorBankDetails, PayoutBatch, PayoutItem
+from .schemas import RegisterIn, LoginIn, FormIn, FormVersionIn, QuestionnaireSchemaValidationIn, QuestionnaireAIGenerateIn, QuestionnaireAIProviderSettingsIn, QuestionnaireDraftCreateIn, QuestionnaireDraftUpdateIn, QuestionnaireDraftReviewIn, SubmissionIn, LocationIn, LocationHistorySyncIn, ProjectBoundaryIn, FieldIncidentIn, FieldIncidentUpdateIn, IdentityVerificationCreateIn, IdentityVerificationReviewIn, AudioReviewIn, DEPARTMENTS, ASSIGNABLE_ROLES, AccessRequestIn, AccessVerificationIn, AccessRequestResendIn, AccessRequestInformationIn, AccessRequestReviewIn, StaffInvitationIn, StaffInvitationAcceptIn, PasswordResetRequestIn, PasswordResetIn, CountryAccessPolicyIn, CountryAccessExceptionIn, ISO_ALPHA2_CODES, MessengerDirectThreadIn, MessengerMessageIn, SubmissionClaimIn, SubmissionResolutionIn, FieldOverrideIn, BankDetailsIn, ClientIn, ProjectWaveIn, PayoutBatchIn, PayoutMarkPaidIn, PayoutHoldIn
 from .answer_validation import validate_submission_answers, collect_media_asset_ids
 from .questionnaire_schema import validate_questionnaire_schema
 from .questionnaire_generation import (
@@ -60,6 +60,7 @@ from .security_controls import (
 from .country_access import audit_country_access_bypass, audit_country_access_exception_use, country_access_decision, country_is_allowed, enforce_country_access, record_country_access_denial, verified_request_country
 from .xlsform import parse_upload
 from .xlsform_export import build_xlsform, XLSFormExportError
+from .statistical_export import StatisticalExportError, write_statistical_export
 from .import_service import (
     ALIASES as IMPORT_COLUMN_ALIASES,
     ImportFileError,
@@ -79,6 +80,13 @@ from .transcription_service import (
     ModelUnavailableError,
     transcribe_audio_file,
 )
+from .staff_import import (
+    StaffImportError,
+    parse_staff_import,
+    preview_staff_rows,
+)
+
+ASSIGNABLE_ROLE_VALUES = set(ASSIGNABLE_ROLES)
 
 PROMOTIONAL_VIDEO_FILES = {
     "welcome": "cmrg-01-welcome-hero-16x9-1080p.mp4",
@@ -109,8 +117,10 @@ def normalize_trusted_origin(value: str) -> str | None:
     return f"{parsed.scheme.lower()}://{host}{port}"
 
 def validate_runtime_configuration() -> None:
-    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    if settings.environment.casefold() != "production":
         return
+    if settings.debug:
+        raise RuntimeError("DEBUG must be false in production")
     validate_production_secret(settings.jwt_secret)
     validate_production_secret(settings.session_secret)
     validate_private_access_settings(settings)
@@ -119,10 +129,18 @@ def validate_runtime_configuration() -> None:
         require_tls=settings.database_require_tls,
     )
     configured_origins = [value.strip() for value in settings.cors_origins.split(",") if value.strip()]
-    if "*" in configured_origins or any(
-        not normalize_trusted_origin(value) for value in configured_origins
-    ):
-        raise RuntimeError("Production CORS_ORIGINS must list explicit trusted origins")
+    if not configured_origins:
+        raise RuntimeError("Production CORS_ORIGINS must list explicit trusted HTTPS origins")
+    for origin in configured_origins:
+        normalized = normalize_trusted_origin(origin)
+        parsed = urlsplit(normalized or "")
+        host = parsed.hostname or ""
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host.lower() == "localhost"
+        if origin == "*" or not normalized or parsed.scheme != "https" or is_loopback:
+            raise RuntimeError("Production CORS_ORIGINS must list explicit trusted HTTPS origins")
     try:
         decode_backup_key(settings.backup_encryption_key)
     except ValueError as exc:
@@ -154,7 +172,7 @@ def run_database_migrations() -> None:
 
 @asynccontextmanager
 async def lifespan(_app):
-    production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+    production = settings.environment.casefold() == "production"
     if production:
         validate_runtime_configuration()
     os.makedirs(settings.upload_dir, exist_ok=True)
@@ -239,10 +257,21 @@ def initialize_development_schema(target_engine):
                 connection.execute(text("ALTER TABLE users ADD COLUMN totp_recovery_hashes JSON"))
 
 
-if os.getenv("ENVIRONMENT", "development").lower() != "production":
+if settings.environment.casefold() != "production":
     initialize_development_schema(engine)
-app = FastAPI(title="CMRG Data Collect API", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="CMRG Data Collect API", version="1.2.1", debug=settings.debug, lifespan=lifespan)
 logger = logging.getLogger("cmrg.api")
+
+
+@app.middleware("http")
+async def reject_out_of_scope_live_channels(request: Request, call_next):
+    path = request.url.path.lower()
+    if path.startswith("/api/messenger") or path.startswith("/api/live"):
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "Live chat and messaging are not enabled in this CMRG build"},
+        )
+    return await call_next(request)
 _dummy_login_password_hash = hash_password(secrets.token_urlsafe(32))
 _audit_client_ip = contextvars.ContextVar("cmrg_audit_client_ip", default="")
 
@@ -500,6 +529,11 @@ def require_data_access(user: User = Depends(current_user)) -> User:
 def require_data_import(user: User = Depends(current_user)) -> User:
     if user.role not in ("data_analyst", "research_manager", "org_admin", "platform_admin", "super_admin"):
         raise HTTPException(403, "Data import permission required")
+    return user
+
+def require_finance(user: User = Depends(current_user)) -> User:
+    if user.role not in ("finance", "org_admin", "platform_admin", "super_admin"):
+        raise HTTPException(403, "Finance access required")
     return user
 
 def _supervisor_project_ids(user: User, db: Session):
@@ -821,6 +855,7 @@ def form_data_for_forms(forms, user, db):
             result.append(form_data(form, version, assignment_id))
     return result
 
+@app.get("/health", include_in_schema=False)
 @app.get("/api/health")
 def health():
     try:
@@ -850,13 +885,13 @@ async def internal_private_access_check(request: Request):
     return Response(status_code=204)
 
 
-@app.get("/api/promotional-videos/{video_id}")
+@app.api_route("/api/promotional-videos/{video_id}", methods=["GET", "HEAD"])
 def get_promotional_video(video_id: str):
     filename = PROMOTIONAL_VIDEO_FILES.get(video_id)
     if not filename:
         raise HTTPException(404, "Promotional video not found")
     if not settings.promotional_media_dir:
-        raise HTTPException(503, "Promotional videos are not configured")
+        return Response(status_code=204)
     media_dir = Path(settings.promotional_media_dir).expanduser().resolve()
     video_path = (media_dir / filename).resolve()
     if video_path.parent != media_dir or not video_path.is_file():
@@ -874,7 +909,7 @@ def get_promotional_video(video_id: str):
 async def request_phone_otp(payload: dict, db: Session = Depends(get_db)):
     import httpx
     phone = re.sub(r"\s+", "", str(payload.get("phone", "")))
-    if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", phone): raise HTTPException(422, "Enter a valid international phone number, e.g. +2348012345678")
+    if not re.fullmatch(r"\+?[1-9][0-9]{7,14}", phone): raise HTTPException(422, "Enter a valid international phone number, e.g. +2348000000001 (synthetic example)")
     now = datetime.now(timezone.utc)
     if db.query(OtpChallenge).filter(
         OtpChallenge.phone == phone,
@@ -4247,6 +4282,20 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
     answer_errors = validate_submission_answers(version.schema, data.answers)
     if answer_errors:
         raise HTTPException(422, detail={"message": "Answers do not match this questionnaire.", "errors": answer_errors})
+    if data.idempotency_key:
+        idempotent = db.query(Submission).filter_by(
+            organization_id=user.organization_id,
+            idempotency_key=data.idempotency_key,
+        ).first()
+        if idempotent:
+            return {
+                "id": idempotent.id,
+                "form_version_id": idempotent.form_version_id,
+                "assignment_id": idempotent.assignment_id,
+                "project_id": idempotent.project_id,
+                "duplicate": True,
+                "sync_status": "already_received",
+            }
     existing = db.query(Submission).filter_by(
         organization_id=user.organization_id,
         instance_id=data.instance_id,
@@ -4415,6 +4464,8 @@ async def submit(data: SubmissionIn, user: User = Depends(current_user), db: Ses
                      form_version_id=version.id,
                      assignment_id=assignment.id if assignment else None,
                      enumerator_id=user.id,
+                     idempotency_key=data.idempotency_key,
+                     server_received_at=datetime.now(timezone.utc),
                      instance_id=data.instance_id, answers=data.answers, latitude=data.latitude,
                      longitude=data.longitude, gps_accuracy=data.gps_accuracy,
                      gps_captured_at=data.gps_captured_at,
@@ -4739,6 +4790,8 @@ async def broadcast(org_id: int, payload: dict):
 
 @app.websocket("/api/live/{org_id}")
 async def live(websocket: WebSocket, org_id: int):
+    await websocket.close(code=1008, reason="Live chat and video channels are not enabled")
+    return
     from jose import jwt
     db = next(get_db())
     try:
@@ -4932,6 +4985,202 @@ def situation_room(user: User = Depends(require_supervisor), db: Session = Depen
         if person and person.organization_id == user.organization_id:
             latest.append(_location_payload(ping, person, now))
     return latest
+
+
+@app.get("/api/situation-room/enumerators/{enumerator_id}")
+def situation_room_enumerator_detail(
+    enumerator_id: int,
+    project_id: int | None = None,
+    user: User = Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    enumerator = db.query(User).filter_by(
+        id=enumerator_id,
+        organization_id=user.organization_id,
+        role="enumerator",
+        active=True,
+    ).first()
+    if not enumerator:
+        raise HTTPException(404, "Enumerator not found")
+
+    assignment_query = db.query(Assignment).filter_by(
+        organization_id=user.organization_id,
+        enumerator_id=enumerator_id,
+    )
+    if project_id is not None:
+        project = db.query(Project).filter_by(
+            id=project_id,
+            organization_id=user.organization_id,
+        ).first()
+        if not project or not _project_data_access(project, user, db):
+            raise HTTPException(404, "Project not found")
+        assignment_query = assignment_query.filter_by(project_id=project_id)
+    elif user.role == "supervisor":
+        assignment_query = assignment_query.filter(
+            Assignment.project_id.in_(_supervisor_project_ids(user, db)),
+        )
+
+    assignments = assignment_query.order_by(
+        Assignment.status.asc(),
+        Assignment.created_at.desc(),
+    ).all()
+    if not assignments:
+        raise HTTPException(404, "No authorized assignment found")
+    if user.role == "supervisor":
+        authorized_ids = set(_supervisor_enumerator_ids(user, db, active_only=True))
+        if enumerator_id not in authorized_ids:
+            raise HTTPException(403, "Enumerator is outside your supervision scope")
+
+    assignment_ids = [assignment.id for assignment in assignments]
+    project_ids = {assignment.project_id for assignment in assignments}
+    projects_by_id = {
+        project.id: project
+        for project in db.query(Project).filter(
+            Project.organization_id == user.organization_id,
+            Project.id.in_(project_ids),
+        ).all()
+    }
+
+    now = datetime.now(timezone.utc)
+    latest_ping = db.query(LocationPing).filter(
+        LocationPing.organization_id == user.organization_id,
+        LocationPing.user_id == enumerator_id,
+        or_(
+            LocationPing.assignment_id.is_(None),
+            LocationPing.assignment_id.in_(assignment_ids),
+        ),
+    ).order_by(
+        func.coalesce(LocationPing.captured_at, LocationPing.recorded_at).desc(),
+        LocationPing.id.desc(),
+    ).first()
+    location = (
+        _location_payload(latest_ping, enumerator, now)
+        if latest_ping else None
+    )
+
+    submission_query = scope_submission_query(
+        db.query(Submission).filter(
+            Submission.organization_id == user.organization_id,
+            Submission.enumerator_id == enumerator_id,
+        ),
+        user,
+        db,
+    )
+    submission_query = submission_query.filter(
+        or_(
+            Submission.assignment_id.in_(assignment_ids),
+            and_(
+                Submission.assignment_id.is_(None),
+                Submission.project_id.in_(project_ids),
+            ),
+        )
+    )
+    submissions = submission_query.order_by(
+        Submission.submitted_at.desc(),
+        Submission.id.desc(),
+    ).limit(20).all()
+    submission_ids = [submission.id for submission in submissions]
+    media_assets = db.query(MediaAsset).filter(
+        MediaAsset.organization_id == user.organization_id,
+        MediaAsset.submission_id.in_(submission_ids),
+    ).order_by(MediaAsset.created_at.desc()).all() if submission_ids else []
+
+    active_assignment_ids = [
+        assignment.id for assignment in assignments
+        if assignment.status == "active"
+    ]
+    pending_submissions = submission_query.filter(
+        or_(
+            Submission.review_status == "pending",
+            Submission.review_status.is_(None),
+            Submission.review_status == "needs_correction",
+        ),
+    ).count()
+    flagged_submissions = submission_query.filter(
+        func.json_array_length(Submission.quality_flags) > 0,
+    ).count()
+    completed_submissions = submission_query.filter(
+        Submission.review_status == "approved",
+    ).count()
+
+    assignment_rows = []
+    for assignment in assignments:
+        project = projects_by_id.get(assignment.project_id)
+        assigned_by = db.get(User, assignment.assigned_by)
+        form = db.get(Form, assignment.form_id)
+        assignment_rows.append({
+            "id": assignment.id,
+            "project_id": assignment.project_id,
+            "project_name": project.name if project else "Unassigned",
+            "form_id": assignment.form_id,
+            "form_title": form.title if form else "Questionnaire",
+            "status": assignment.status,
+            "target_count": assignment.target_count,
+            "due_at": _iso_timestamp(assignment.due_at),
+            "instructions": assignment.instructions,
+            "acknowledged_at": _iso_timestamp(assignment.instructions_acknowledged_at),
+            "assigned_by": assigned_by.full_name if assigned_by else None,
+            "created_at": _iso_timestamp(assignment.created_at),
+        })
+
+    evidence_rows = [{
+        "id": media.id,
+        "submission_id": media.submission_id,
+        "name": media.original_name,
+        "content_type": media.content_type,
+        "size_bytes": media.size_bytes,
+        "sha256": media.sha256,
+        "uploaded_at": _iso_timestamp(media.created_at),
+        "audio_review_status": media.audio_review_status,
+    } for media in media_assets[:20]]
+
+    write_audit(
+        db,
+        user,
+        "situation_room.enumerator_inspected",
+        "enumerator",
+        enumerator_id,
+        {"project_id": project_id, "assignment_count": len(assignments)},
+    )
+    db.commit()
+    return {
+        "generated_at": now.isoformat(),
+        "enumerator": {
+            "id": enumerator.id,
+            "name": enumerator.full_name,
+            "email": enumerator.email,
+            "phone": enumerator.phone,
+            "tracking_enabled": enumerator.tracking_enabled,
+            "tracking_status": (
+                "tracking_paused" if not enumerator.tracking_enabled
+                else (location["tracking_status"] if location else "no_location")
+            ),
+            "location": location,
+        },
+        "assignments": assignment_rows,
+        "active_assignment_count": len(active_assignment_ids),
+        "submission_activity": {
+            "total": submission_query.count(),
+            "completed": completed_submissions,
+            "pending": pending_submissions,
+            "flagged": flagged_submissions,
+        },
+        "recent_submissions": [{
+            "id": submission.id,
+            "instance_id": submission.instance_id,
+            "project_id": submission.project_id,
+            "assignment_id": submission.assignment_id,
+            "form_id": submission.form_id,
+            "review_status": submission.review_status or "pending",
+            "quality_flags": submission.quality_flags or [],
+            "submitted_at": _iso_timestamp(submission.submitted_at),
+            "latitude": submission.latitude,
+            "longitude": submission.longitude,
+            "gps_accuracy": submission.gps_accuracy,
+            "geofence_verified": submission.geofence_verified,
+        } for submission in submissions],
+        "evidence": evidence_rows,
+    }
 
 @app.get("/api/situation-room/dashboard")
 def situation_room_dashboard(user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
@@ -6074,6 +6323,187 @@ def revoke_staff_invitation(
     return {"revoked": True, "id": invitation.id}
 
 
+@app.post("/api/admin/staff-import/preview")
+async def preview_staff_import(
+    file: UploadFile = File(...),
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    payload = await file.read()
+    try:
+        headers, raw_rows = parse_staff_import(file.filename or "", payload)
+        rows = preview_staff_rows(headers, raw_rows)
+    except StaffImportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    existing_emails = {
+        str(value).strip().lower()
+        for (value,) in db.query(User.email).filter(
+            User.organization_id == user.organization_id,
+        ).all()
+    }
+    pending_emails = {
+        str(value).strip().lower()
+        for (value,) in db.query(StaffInvitation.email).filter(
+            StaffInvitation.organization_id == user.organization_id,
+            StaffInvitation.status == "pending",
+        ).all()
+    }
+    existing_access_emails = {
+        str(value).strip().lower()
+        for (value,) in db.query(AccessRequest.email).filter(
+            AccessRequest.organization_id == user.organization_id,
+            AccessRequest.status.in_(("pending_email", "pending_review", "info_requested")),
+        ).all()
+    }
+
+    for row in rows:
+        if not row["valid"]:
+            continue
+        email = row["email"]
+        if email in existing_emails:
+            row["valid"] = False
+            row["errors"].append("An account with this email already exists.")
+        if email in pending_emails:
+            row["valid"] = False
+            row["errors"].append("A pending invitation already exists for this email.")
+        if email in existing_access_emails:
+            row["valid"] = False
+            row["errors"].append("An access request is already in progress for this email.")
+
+    valid_count = sum(1 for row in rows if row["valid"])
+    return {
+        "filename": file.filename,
+        "rows": rows,
+        "valid_count": valid_count,
+        "invalid_count": len(rows) - valid_count,
+    }
+
+
+@app.post("/api/admin/staff-import/confirm")
+def confirm_staff_import(
+    payload: dict,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(422, "No staff rows were supplied.")
+    if len(rows) > 500:
+        raise HTTPException(422, "Bulk staff imports may contain at most 500 rows.")
+
+    normalized = []
+    seen = set()
+    for submitted in rows:
+        if not isinstance(submitted, dict) or submitted.get("valid") is not True:
+            raise HTTPException(422, "Remove invalid rows before confirming the import.")
+        full_name = str(submitted.get("full_name") or "").strip()
+        email = str(submitted.get("email") or "").strip().lower()
+        phone = str(submitted.get("phone") or "").strip()
+        role = str(submitted.get("role") or "").strip()
+        department = str(submitted.get("department") or "").strip()
+        if len(full_name) < 2 or len(full_name) > 160:
+            raise HTTPException(422, "Every row must contain a valid full name.")
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(email) > 255:
+            raise HTTPException(422, "Every row must contain a valid email address.")
+        if len(phone) > 40:
+            raise HTTPException(422, "Every phone value must be 40 characters or fewer.")
+        if role not in ASSIGNABLE_ROLE_VALUES:
+            raise HTTPException(422, "Every row must contain a recognized staff role.")
+        if department not in DEPARTMENTS:
+            raise HTTPException(422, "Every row must contain a recognized CMRG department.")
+        if email in seen:
+            raise HTTPException(422, "Remove duplicate email addresses before confirming.")
+        seen.add(email)
+        normalized.append({
+            "full_name": full_name,
+            "email": email,
+            "phone": phone,
+            "role": role,
+            "department": department,
+        })
+
+    organization = db.query(Organization).filter_by(id=user.organization_id).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Workspace not found.")
+
+    now = datetime.now(timezone.utc)
+    invitations = []
+    prepared = []
+    for row in normalized:
+        if db.query(User).filter(func.lower(User.email) == row["email"]).first():
+            raise HTTPException(409, f"An account with {row['email']} already exists.")
+        if db.query(AccessRequest).filter(
+            AccessRequest.organization_id == user.organization_id,
+            func.lower(AccessRequest.email) == row["email"],
+            AccessRequest.status.in_(("pending_email", "pending_review", "info_requested")),
+        ).first():
+            raise HTTPException(409, f"An access request is already in progress for {row['email']}.")
+        if db.query(StaffInvitation).filter(
+            StaffInvitation.organization_id == user.organization_id,
+            func.lower(StaffInvitation.email) == row["email"],
+            StaffInvitation.status == "pending",
+            StaffInvitation.expires_at > now,
+        ).first():
+            raise HTTPException(409, f"A pending invitation already exists for {row['email']}.")
+
+        token = secrets.token_urlsafe(32)
+        invitation = StaffInvitation(
+            organization_id=user.organization_id,
+            full_name=row["full_name"],
+            email=row["email"],
+            phone=row["phone"],
+            role=row["role"],
+            department=row["department"],
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=now + timedelta(days=7),
+            invited_by=user.id,
+        )
+        db.add(invitation)
+        db.flush()
+        write_audit(db, user, "staff_invitation.created", "staff_invitation", invitation.id, {
+            "role": invitation.role,
+            "department": invitation.department,
+            "bulk_import": True,
+        })
+        invitations.append(invitation)
+        prepared.append((invitation, token))
+
+    db.commit()
+    sent = []
+    failed = []
+    for invitation, token in prepared:
+        invitation_url = access_link(request, "staff_invitation", token)
+        try:
+            send_email(
+                invitation.email,
+                "You are invited to CMRG Data Collect",
+                f"Hello {invitation.full_name},\n\n"
+                f"A CMRG administrator invited you to {organization.name} as "
+                f"a {invitation.role.replace('_', ' ')} in {invitation.department}.\n\n"
+                f"Accept the invitation and set your password here:\n{invitation_url}\n\n"
+                "The link expires in 7 days and can be used once.",
+                category="staff_invitation",
+            )
+            sent.append({"id": invitation.id, "email": invitation.email})
+        except (smtplib.SMTPException, OSError, RuntimeError) as exc:
+            logger.error(
+                "Bulk staff invitation email failed category=staff_invitation "
+                "invitation_id=%s error_type=%s",
+                invitation.id,
+                type(exc).__name__,
+            )
+            failed.append({"id": invitation.id, "email": invitation.email})
+    return {
+        "sent": sent,
+        "failed": failed,
+        "created_count": len(invitations),
+        "sent_count": len(sent),
+        "failed_count": len(failed),
+    }
+
+
 @app.post("/api/admin/users")
 def create_user(user: User = Depends(require_admin)):
     raise HTTPException(
@@ -6096,7 +6526,7 @@ def update_user(user_id: int, payload: dict, background_tasks: BackgroundTasks,
         target.token_version += 1
     if "tracking_enabled" in payload: target.tracking_enabled = payload["tracking_enabled"]
     if "role" in payload:
-        if payload["role"] not in {"enumerator", "supervisor", "research_manager", "situation_room_officer", "data_analyst", "org_admin"}: raise HTTPException(422, "Invalid role")
+        if payload["role"] not in {"enumerator", "supervisor", "research_manager", "situation_room_officer", "data_analyst", "finance", "org_admin"}: raise HTTPException(422, "Invalid role")
         target.role = payload["role"]
     if "department" in payload:
         if payload["department"] not in DEPARTMENTS: raise HTTPException(422, "Invalid department")
@@ -6122,6 +6552,422 @@ def review_submission(submission_id: int, payload: dict, user: User = Depends(re
     row.review_status, row.reviewed_by, row.review_note = status, user.id, note
     write_audit(db, user, "submission.reviewed", "submission", row.id, {"status": status, "note": note})
     db.commit(); return {"id": row.id, "review_status": row.review_status, "review_note": row.review_note}
+
+
+@app.post("/api/submissions/{submission_id}/claim")
+def claim_submission(submission_id: int, payload: SubmissionClaimIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    now = datetime.now(timezone.utc)
+    claimed_at = row.claimed_at.replace(tzinfo=timezone.utc) if row.claimed_at and row.claimed_at.tzinfo is None else row.claimed_at
+    if row.claimed_by and row.claimed_by != user.id:
+        if claimed_at and claimed_at + timedelta(minutes=payload.claim_minutes) > now:
+            raise HTTPException(409, "Submission is already claimed by another reviewer")
+    row.claimed_by = user.id
+    row.claimed_at = now
+    write_audit(db, user, "submission.claimed", "submission", row.id, {"claim_minutes": payload.claim_minutes})
+    db.commit()
+    return {"id": row.id, "claimed_by": row.claimed_by, "claimed_at": row.claimed_at.isoformat()}
+
+
+@app.post("/api/submissions/{submission_id}/resolve")
+def resolve_submission(submission_id: int, payload: SubmissionResolutionIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    if payload.status == "duplicate":
+        if payload.duplicate_of is None:
+            raise HTTPException(422, "duplicate_of is required when status is duplicate")
+        original = db.query(Submission).filter_by(
+            id=payload.duplicate_of,
+            organization_id=user.organization_id,
+        ).first()
+        if not original or original.id == row.id:
+            raise HTTPException(404, "Duplicate original submission not found")
+        row.duplicate_of = original.id
+    if payload.status in {"rejected", "duplicate"}:
+        contact_exists = db.query(SupervisorContactLog).filter_by(submission_id=row.id).first()
+        if payload.contact_channel is None and contact_exists is None:
+            raise HTTPException(422, "A tel/WhatsApp contact log is required before rejecting or marking duplicate")
+    if payload.status in {"approved", "rejected", "duplicate"}:
+        if payload.status == "approved" and row.claimed_by not in (None, user.id):
+            raise HTTPException(409, "Submission is claimed by another reviewer")
+    row.review_status = payload.status
+    row.reviewed_by = user.id
+    row.review_note = payload.resolution_note
+    row.resolution_note = payload.resolution_note
+    if payload.contact_channel:
+        log = SupervisorContactLog(
+            submission_id=row.id,
+            channel=payload.contact_channel,
+            outcome=payload.contact_outcome or "not_recorded",
+            note=payload.contact_note,
+            reviewer_id=user.id,
+        )
+        db.add(log)
+    write_audit(db, user, "submission.resolved", "submission", row.id, {
+        "status": payload.status,
+        "resolution_note": payload.resolution_note,
+        "duplicate_of": row.duplicate_of,
+    })
+    db.commit()
+    return {
+        "id": row.id,
+        "review_status": row.review_status,
+        "resolution_note": row.resolution_note,
+        "duplicate_of": row.duplicate_of,
+    }
+
+
+@app.post("/api/submissions/{submission_id}/overrides")
+def add_field_override(submission_id: int, payload: FieldOverrideIn, user: User = Depends(require_supervisor), db: Session = Depends(get_db)):
+    row = scope_submission_query(
+        db.query(Submission).filter_by(id=submission_id, organization_id=user.organization_id),
+        user,
+        db,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Submission not found")
+    serialized_new = payload.new_value if isinstance(payload.new_value, str) else json.dumps(payload.new_value, ensure_ascii=False)
+    serialized_old = row.answers.get(payload.question_code) if isinstance(row.answers, dict) else None
+    if serialized_old is not None and not isinstance(serialized_old, str):
+        serialized_old = json.dumps(serialized_old, ensure_ascii=False)
+    override = FieldOverride(
+        submission_id=row.id,
+        question_code=payload.question_code,
+        old_value=serialized_old,
+        new_value=serialized_new,
+        reason=payload.reason,
+        edited_by=user.id,
+    )
+    db.add(override)
+    write_audit(db, user, "submission.field_override", "submission", row.id, {
+        "question_code": payload.question_code,
+        "reason": payload.reason,
+    })
+    db.commit()
+    return {"id": override.id, "submission_id": row.id, "question_code": payload.question_code}
+
+
+def _masked_bank(row: EnumeratorBankDetails) -> dict:
+    return {
+        "enumerator_id": row.enumerator_id,
+        "bank_name": row.bank_name,
+        "bank_code": row.bank_code,
+        "account_number_last4": row.account_number[-4:],
+        "account_name": row.account_name,
+    }
+
+
+@app.put("/api/enumerators/{enumerator_id}/bank-details")
+def save_bank_details(enumerator_id: int, payload: BankDetailsIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    enumerator = db.query(User).filter_by(
+        id=enumerator_id,
+        organization_id=user.organization_id,
+        role="enumerator",
+    ).first()
+    if not enumerator:
+        raise HTTPException(404, "Enumerator not found")
+    row = db.query(EnumeratorBankDetails).filter_by(
+        organization_id=user.organization_id,
+        enumerator_id=enumerator.id,
+    ).first()
+    if row is None:
+        row = EnumeratorBankDetails(
+            organization_id=user.organization_id,
+            enumerator_id=enumerator.id,
+            updated_by=user.id,
+        )
+        db.add(row)
+    row.bank_name = payload.bank_name
+    row.bank_code = payload.bank_code
+    row.account_number = payload.account_number
+    row.account_name = payload.account_name
+    row.updated_by = user.id
+    write_audit(db, user, "enumerator.bank_details.updated", "user", enumerator.id, {
+        "bank_name": payload.bank_name,
+        "bank_code": payload.bank_code,
+        "account_number_last4": payload.account_number[-4:],
+    }, force_admin_log=True)
+    db.commit()
+    # The full account number is never echoed back; finance already typed it.
+    return _masked_bank(row)
+
+
+@app.get("/api/enumerators/{enumerator_id}/bank-details")
+def read_bank_details(enumerator_id: int, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    row = db.query(EnumeratorBankDetails).filter_by(
+        organization_id=user.organization_id,
+        enumerator_id=enumerator_id,
+    ).first()
+    if not row:
+        raise HTTPException(404, "No bank details on file")
+    return _masked_bank(row)
+
+
+def _payout_batch_or_404(db: Session, user: User, batch_id: int) -> PayoutBatch:
+    batch = db.query(PayoutBatch).filter_by(id=batch_id, organization_id=user.organization_id).first()
+    if not batch:
+        raise HTTPException(404, "Payout batch not found")
+    return batch
+
+
+def _payout_item_or_404(db: Session, user: User, item_id: int) -> PayoutItem:
+    item = db.query(PayoutItem).filter_by(id=item_id, organization_id=user.organization_id).first()
+    if not item:
+        raise HTTPException(404, "Payout item not found")
+    return item
+
+
+def _payout_batch_summary(db: Session, batch: PayoutBatch) -> dict:
+    count, total, paid = db.query(
+        func.count(PayoutItem.id),
+        func.coalesce(func.sum(PayoutItem.amount_ngn), 0),
+        func.coalesce(func.sum(case((PayoutItem.status == "paid", 1), else_=0)), 0),
+    ).filter(PayoutItem.batch_id == batch.id).one()
+    return {
+        "id": batch.id,
+        "study_id": batch.study_id,
+        "wave_id": batch.wave_id,
+        "status": "pending_approval" if batch.status == "unpaid" else batch.status,
+        "created_by": batch.created_by,
+        "approved_by": batch.approved_by,
+        "approved_at": batch.approved_at.isoformat() if batch.approved_at else None,
+        "item_count": int(count),
+        "paid_count": int(paid),
+        "total_ngn": int(total),
+    }
+
+
+@app.post("/api/payout-batches")
+def create_payout_batch(payload: PayoutBatchIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    wave = db.query(Wave).filter_by(id=payload.wave_id, organization_id=user.organization_id).first()
+    if not wave:
+        raise HTTPException(404, "Wave not found")
+    if wave.rate_per_submission_ngn <= 0:
+        raise HTTPException(422, "Set a rate per submission on this wave before creating a payout batch")
+    # Approved, non-duplicate submissions in this wave that are not already in any batch.
+    candidates = (
+        db.query(Submission.id, Submission.enumerator_id)
+        .join(Project, and_(Project.id == Submission.project_id, Project.organization_id == Submission.organization_id))
+        .outerjoin(PayoutItem, PayoutItem.submission_id == Submission.id)
+        .filter(
+            Submission.organization_id == user.organization_id,
+            Submission.review_status == "approved",
+            Submission.duplicate_of.is_(None),
+            Project.wave_id == wave.id,
+            PayoutItem.id.is_(None),
+        )
+        .order_by(Submission.id)
+        .all()
+    )
+    if not candidates:
+        raise HTTPException(409, "No approved, unpaid submissions are available for this wave")
+    batch = PayoutBatch(
+        organization_id=user.organization_id,
+        study_id=wave.study_id,
+        wave_id=wave.id,
+        status="unpaid",
+        created_by=user.id,
+    )
+    db.add(batch)
+    db.flush()
+    db.add_all([
+        PayoutItem(
+            organization_id=user.organization_id,
+            batch_id=batch.id,
+            submission_id=submission_id,
+            enumerator_id=enumerator_id,
+            amount_ngn=wave.rate_per_submission_ngn,
+            status="unpaid",
+        )
+        for submission_id, enumerator_id in candidates
+    ])
+    write_audit(db, user, "payout_batch.created", "payout_batch", batch.id, {
+        "study_id": wave.study_id,
+        "wave_id": wave.id,
+        "submission_count": len(candidates),
+        "rate_ngn": wave.rate_per_submission_ngn,
+    }, force_admin_log=True)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Another batch claimed some of these submissions; retry") from exc
+    db.refresh(batch)
+    return _payout_batch_summary(db, batch)
+
+
+@app.get("/api/payout-batches")
+def list_payout_batches(user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    batches = db.query(PayoutBatch).filter_by(organization_id=user.organization_id).order_by(PayoutBatch.id.desc()).limit(200).all()
+    return [_payout_batch_summary(db, batch) for batch in batches]
+
+
+@app.get("/api/payout-batches/{batch_id}")
+def get_payout_batch(batch_id: int, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    batch = _payout_batch_or_404(db, user, batch_id)
+    items = db.query(PayoutItem, User.full_name).join(User, User.id == PayoutItem.enumerator_id).filter(
+        PayoutItem.batch_id == batch.id,
+    ).order_by(PayoutItem.id).all()
+    banked = {
+        row[0] for row in db.query(EnumeratorBankDetails.enumerator_id).filter(
+            EnumeratorBankDetails.organization_id == user.organization_id,
+        ).all()
+    }
+    return {
+        **_payout_batch_summary(db, batch),
+        "items": [
+            {
+                "id": item.id,
+                "submission_id": item.submission_id,
+                "enumerator_id": item.enumerator_id,
+                "enumerator_name": name,
+                "amount_ngn": item.amount_ngn,
+                "status": item.status,
+                "held_reason": item.held_reason,
+                "payment_reference": item.payment_reference,
+                "has_bank_details": item.enumerator_id in banked,
+            }
+            for item, name in items
+        ],
+    }
+
+
+@app.post("/api/payout-batches/{batch_id}/approve")
+def approve_payout_batch(batch_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Second signature: an administrator other than the creator releases the batch."""
+    batch = _payout_batch_or_404(db, user, batch_id)
+    if batch.status != "unpaid":
+        raise HTTPException(409, "Batch is not awaiting approval")
+    if batch.created_by == user.id:
+        raise HTTPException(403, "A different administrator must approve this batch")
+    if not db.query(PayoutItem.id).filter_by(batch_id=batch.id).first():
+        raise HTTPException(409, "Batch has no items")
+    batch.status = "approved"
+    batch.approved_by = user.id
+    batch.approved_at = datetime.now(timezone.utc)
+    write_audit(db, user, "payout_batch.approved", "payout_batch", batch.id, {"created_by": batch.created_by}, force_admin_log=True)
+    db.commit()
+    return _payout_batch_summary(db, batch)
+
+
+@app.post("/api/payout-items/{item_id}/mark-paid")
+def mark_payout_paid(item_id: int, payload: PayoutMarkPaidIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    item = _payout_item_or_404(db, user, item_id)
+    batch = db.get(PayoutBatch, item.batch_id)
+    if batch.status not in ("approved", "completed"):
+        raise HTTPException(409, "Batch must be approved by a second administrator before payment")
+    if item.status == "paid":
+        raise HTTPException(409, "Item is already paid; paid items cannot be changed")
+    if item.status == "held":
+        raise HTTPException(409, "Release the hold before marking this item paid")
+    item.status = "paid"
+    item.payment_reference = payload.payment_reference
+    item.paid_by = user.id
+    item.paid_at = datetime.now(timezone.utc)
+    db.flush()
+    remaining = db.query(PayoutItem.id).filter(PayoutItem.batch_id == batch.id, PayoutItem.status != "paid").first()
+    if remaining is None:
+        batch.status = "completed"
+    write_audit(db, user, "payout_item.paid", "payout_item", item.id, {
+        "submission_id": item.submission_id,
+        "payment_reference": payload.payment_reference,
+        "amount_ngn": item.amount_ngn,
+    }, force_admin_log=True)
+    db.commit()
+    return {"id": item.id, "status": item.status, "payment_reference": item.payment_reference, "batch_status": batch.status}
+
+
+@app.post("/api/payout-items/{item_id}/hold")
+def hold_payout_item(item_id: int, payload: PayoutHoldIn, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    item = _payout_item_or_404(db, user, item_id)
+    if item.status != "unpaid":
+        raise HTTPException(409, f"Only unpaid items can be held (this item is {item.status})")
+    item.status = "held"
+    item.held_reason = payload.reason
+    write_audit(db, user, "payout_item.held", "payout_item", item.id, {"reason": payload.reason}, force_admin_log=True)
+    db.commit()
+    return {"id": item.id, "status": item.status, "held_reason": item.held_reason}
+
+
+@app.post("/api/payout-items/{item_id}/release")
+def release_payout_item(item_id: int, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    item = _payout_item_or_404(db, user, item_id)
+    if item.status != "held":
+        raise HTTPException(409, "Item is not on hold")
+    item.status = "unpaid"
+    item.held_reason = ""
+    write_audit(db, user, "payout_item.released", "payout_item", item.id, {}, force_admin_log=True)
+    db.commit()
+    return {"id": item.id, "status": item.status}
+
+
+@app.get("/api/payout-batches/{batch_id}/export.csv")
+def export_payout_csv(batch_id: int, user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    batch = _payout_batch_or_404(db, user, batch_id)
+    if batch.status != "approved":
+        raise HTTPException(409, "Only an approved batch with unpaid items can be exported")
+    items = db.query(PayoutItem).filter_by(batch_id=batch.id, status="unpaid").order_by(PayoutItem.enumerator_id, PayoutItem.id).all()
+    if not items:
+        raise HTTPException(409, "No unpaid items to export")
+    totals: dict[int, list[int]] = {}
+    for item in items:
+        entry = totals.setdefault(item.enumerator_id, [0, 0])
+        entry[0] += item.amount_ngn
+        entry[1] += 1
+    banks = {
+        row.enumerator_id: row
+        for row in db.query(EnumeratorBankDetails).filter(
+            EnumeratorBankDetails.organization_id == user.organization_id,
+            EnumeratorBankDetails.enumerator_id.in_(list(totals)),
+        ).all()
+    }
+    missing = sorted(set(totals) - set(banks))
+    if missing:
+        # Never silently drop someone from a payment run: stop and name the gap.
+        raise HTTPException(409, {
+            "message": "Bank details are missing; add them or hold these enumerators' items first",
+            "enumerator_ids": missing,
+        })
+    study_code = ""
+    if batch.study_id:
+        study = db.get(Study, batch.study_id)
+        study_code = study.study_code if study else ""
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow([
+        "account_number", "account_name", "bank_name", "bank_code",
+        "amount_ngn", "study_code", "approved_count",
+    ])
+    for enumerator_id, (amount, count) in totals.items():
+        bank = banks[enumerator_id]
+        writer.writerow([_spreadsheet_safe_cell(v) for v in (
+            bank.account_number, bank.account_name, bank.bank_name, bank.bank_code,
+            amount, study_code, count,
+        )])
+    write_audit(db, user, "payout_batch.exported", "payout_batch", batch.id, {
+        "format": "csv", "rows": len(totals), "total_ngn": sum(v[0] for v in totals.values()),
+    }, force_admin_log=True)
+    db.commit()
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="payout-batch-{batch.id}.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
 
 @app.get("/api/admin/audit-logs")
 def audit_logs(limit: int = 200, user: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -6912,6 +7758,7 @@ def export_rows(
     review_status: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    include_answers: bool = False,
 ):
     allowed_review_statuses = {"pending", "approved", "rejected", "needs_correction"}
     if review_status is not None and review_status not in allowed_review_statuses:
@@ -7045,6 +7892,8 @@ def export_rows(
                 f"{name}: {transcript.confidence_score:.0%}"
                 for name, transcript in audio_transcripts
             )})
+        if include_answers:
+            item["_answers"] = dict(s.answers or {})
         records.append(item)
     return records
 
@@ -8176,6 +9025,242 @@ def analyze_geographic(
     }
 
 
+def require_study_reader(user: User = Depends(current_user)) -> User:
+    if user.role not in ("research_manager", "finance", "org_admin", "platform_admin", "super_admin"):
+        raise HTTPException(403, "Study access required")
+    return user
+
+
+@app.post("/api/clients", status_code=201)
+def create_client(payload: ClientIn, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    if db.query(CmrClient).filter_by(organization_id=user.organization_id, code=payload.code).first():
+        raise HTTPException(409, "Client code already exists")
+    row = CmrClient(organization_id=user.organization_id, code=payload.code, name=payload.name)
+    db.add(row)
+    write_audit(db, user, "client.created", "client", payload.code, {"name": payload.name})
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name}
+
+
+@app.get("/api/clients")
+def list_clients(user: User = Depends(require_study_reader), db: Session = Depends(get_db)):
+    rows = db.query(CmrClient).filter_by(organization_id=user.organization_id).order_by(CmrClient.name).all()
+    return [{"id": r.id, "code": r.code, "name": r.name} for r in rows]
+
+
+@app.get("/api/studies")
+def list_studies(user: User = Depends(require_study_reader), db: Session = Depends(get_db)):
+    studies = db.query(Study).filter_by(organization_id=user.organization_id).order_by(Study.study_code).all()
+    waves = db.query(Wave).filter_by(organization_id=user.organization_id).order_by(Wave.wave_code).all()
+    by_study: dict[int, list] = {}
+    for w in waves:
+        by_study.setdefault(w.study_id, []).append({
+            "id": w.id, "wave_code": w.wave_code, "name": w.name,
+            "rate_per_submission_ngn": w.rate_per_submission_ngn,
+        })
+    return [
+        {"id": s.id, "client_id": s.client_id, "study_code": s.study_code, "name": s.name,
+         "waves": by_study.get(s.id, [])}
+        for s in studies
+    ]
+
+
+@app.put("/api/projects/{project_id}/wave")
+def set_project_wave(project_id: int, payload: ProjectWaveIn, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    """Link a project to a wave: the wave's rate then governs payouts for its approved submissions."""
+    project = db.query(Project).filter_by(id=project_id, organization_id=user.organization_id).first()
+    if not project:
+        raise HTTPException(404, "Project not found")
+    if payload.wave_id is not None:
+        if not db.query(Wave).filter_by(id=payload.wave_id, organization_id=user.organization_id).first():
+            raise HTTPException(404, "Wave not found")
+    if project.wave_id != payload.wave_id:
+        already_paid_into = (
+            db.query(PayoutItem.id)
+            .join(Submission, Submission.id == PayoutItem.submission_id)
+            .filter(Submission.project_id == project.id)
+            .first()
+        )
+        if already_paid_into:
+            raise HTTPException(409, "This project already has payout items; its wave can no longer change")
+    previous = project.wave_id
+    project.wave_id = payload.wave_id
+    write_audit(db, user, "project.wave_set", "project", project.id, {"from": previous, "to": payload.wave_id})
+    db.commit()
+    return {"project_id": project.id, "wave_id": project.wave_id}
+
+
+@app.get("/api/finance/enumerators")
+def finance_enumerators(user: User = Depends(require_finance), db: Session = Depends(get_db)):
+    """Roster for entering bank details. Reports only whether details exist, never the details."""
+    banked = {r[0] for r in db.query(EnumeratorBankDetails.enumerator_id).filter_by(organization_id=user.organization_id).all()}
+    rows = db.query(User).filter_by(organization_id=user.organization_id, role="enumerator", active=True).order_by(User.full_name).all()
+    return [{"id": r.id, "name": r.full_name, "has_bank_details": r.id in banked} for r in rows]
+
+
+@app.get("/api/payout-tracker")
+def payout_tracker(
+    project_id: int | None = None,
+    status: str | None = None,
+    user: User = Depends(require_finance),
+    db: Session = Depends(get_db),
+):
+    allowed_statuses = {None, "paid", "unpaid", "held"}
+    if status not in allowed_statuses:
+        raise HTTPException(422, "Invalid payout status")
+
+    query = db.query(PayoutItem).filter(
+        PayoutItem.organization_id == user.organization_id,
+    )
+    if project_id is not None:
+        project = db.query(Project).filter_by(
+            id=project_id,
+            organization_id=user.organization_id,
+        ).first()
+        if not project:
+            raise HTTPException(404, "Project not found")
+        submission_ids = db.query(Submission.id).filter_by(
+            organization_id=user.organization_id,
+            project_id=project_id,
+        )
+        query = query.filter(PayoutItem.submission_id.in_(submission_ids))
+
+    items = query.all()
+    person_ids = {item.enumerator_id for item in items}
+    people = {
+        person.id: person
+        for person in db.query(User).filter(
+            User.organization_id == user.organization_id,
+            User.id.in_(person_ids),
+        ).all()
+    } if person_ids else {}
+    bank_details = {
+        row.enumerator_id: row
+        for row in db.query(EnumeratorBankDetails).filter(
+            EnumeratorBankDetails.organization_id == user.organization_id,
+            EnumeratorBankDetails.enumerator_id.in_(person_ids),
+        ).all()
+    } if person_ids else {}
+
+    aggregate = {}
+    for item in items:
+        person = people.get(item.enumerator_id)
+        if not person:
+            continue
+        row = aggregate.setdefault(item.enumerator_id, {
+            "enumerator_id": item.enumerator_id,
+            "enumerator_name": person.full_name,
+            "paid_count": 0,
+            "unpaid_count": 0,
+            "held_count": 0,
+            "paid_ngn": 0,
+            "unpaid_ngn": 0,
+            "held_ngn": 0,
+            "last_payment_reference": None,
+            "last_paid_at": None,
+        })
+        if item.status == "paid":
+            row["paid_count"] += 1
+            row["paid_ngn"] += item.amount_ngn
+            if item.payment_reference:
+                row["last_payment_reference"] = item.payment_reference
+            if item.paid_at and (
+                row["last_paid_at"] is None
+                or item.paid_at.isoformat() > row["last_paid_at"]
+            ):
+                row["last_paid_at"] = item.paid_at.isoformat()
+        elif item.status == "held":
+            row["held_count"] += 1
+            row["held_ngn"] += item.amount_ngn
+        else:
+            row["unpaid_count"] += 1
+            row["unpaid_ngn"] += item.amount_ngn
+
+    roster = []
+    for row in aggregate.values():
+        bank = bank_details.get(row["enumerator_id"])
+        row["has_bank_details"] = bank is not None
+        row["bank_name"] = bank.bank_name if bank else None
+        row["account_number_last4"] = bank.account_number[-4:] if bank else None
+        row["account_name"] = bank.account_name if bank else None
+        if status == "paid" and row["paid_count"] == 0:
+            continue
+        if status == "held" and row["held_count"] == 0:
+            continue
+        if status == "unpaid" and row["unpaid_count"] == 0:
+            continue
+        roster.append(row)
+    roster.sort(
+        key=lambda row: (
+            row["enumerator_name"].casefold(),
+            row["enumerator_id"],
+        )
+    )
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "project_id": project_id,
+        "status": status or "all",
+        "people": roster,
+        "totals": {
+            "paid_ngn": sum(row["paid_ngn"] for row in roster),
+            "unpaid_ngn": sum(row["unpaid_ngn"] for row in roster),
+            "held_ngn": sum(row["held_ngn"] for row in roster),
+            "paid_people": sum(row["paid_count"] > 0 for row in roster),
+            "unpaid_people": sum(row["unpaid_count"] > 0 for row in roster),
+            "held_people": sum(row["held_count"] > 0 for row in roster),
+        },
+    }
+
+
+@app.post("/api/studies")
+def create_study(payload: dict, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    code = str(payload.get("study_code", "")).strip()
+    name = str(payload.get("name", "")).strip()
+    client_id = payload.get("client_id")
+    if not code or not name or not client_id:
+        raise HTTPException(422, "client_id, study_code and name are required")
+    client = db.query(CmrClient).filter_by(id=client_id, organization_id=user.organization_id).first()
+    if not client:
+        raise HTTPException(404, "Client not found")
+    if db.query(Study).filter_by(organization_id=user.organization_id, study_code=code).first():
+        raise HTTPException(409, "Study code already exists")
+    row = Study(organization_id=user.organization_id, client_id=client.id, study_code=code, name=name)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "study_code": row.study_code, "name": row.name, "client_id": row.client_id}
+
+
+@app.post("/api/studies/{study_id}/waves")
+def create_wave(study_id: int, payload: dict, user: User = Depends(require_project_manager), db: Session = Depends(get_db)):
+    study = db.query(Study).filter_by(id=study_id, organization_id=user.organization_id).first()
+    if not study:
+        raise HTTPException(404, "Study not found")
+    code = str(payload.get("wave_code", "")).strip()
+    name = str(payload.get("name", "")).strip()
+    try:
+        rate = int(payload.get("rate_per_submission_ngn", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "rate_per_submission_ngn must be a whole number of naira")
+    if not code or not name or rate < 0 or rate > 10_000_000:
+        raise HTTPException(422, "wave_code, name and a rate between 0 and 10,000,000 naira are required")
+    if db.query(Wave).filter_by(study_id=study.id, wave_code=code).first():
+        raise HTTPException(409, "Wave code already exists")
+    row = Wave(
+        organization_id=user.organization_id,
+        study_id=study.id,
+        wave_code=code,
+        name=name,
+        rate_per_submission_ngn=rate,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "study_id": row.study_id, "wave_code": row.wave_code,
+            "name": row.name, "rate_per_submission_ngn": row.rate_per_submission_ngn}
+
+
 @app.post("/api/admin/backup")
 def create_backup(user: User = Depends(require_platform_backup_access), db: Session = Depends(get_db)):
     try:
@@ -8468,6 +9553,282 @@ def export_csv(
     )
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="field-submissions.csv"'})
+
+
+def _statistical_export_schemas(
+    db: Session,
+    user: User,
+    rows: list[dict],
+    requested_form_id: int | None,
+) -> dict[int, list[dict]]:
+    form_ids = {row["form_id"] for row in rows if row.get("form_id") is not None}
+    if requested_form_id is not None:
+        form_ids.add(requested_form_id)
+    if not form_ids:
+        return {}
+
+    forms = db.query(Form).filter(
+        Form.organization_id == user.organization_id,
+        Form.id.in_(form_ids),
+    ).all()
+    versions_by_id = {}
+    version_ids = {
+        row["form_version_id"]
+        for row in rows
+        if row.get("form_version_id") is not None
+    }
+    if version_ids:
+        versions = db.query(FormVersion).join(
+            Form,
+            Form.id == FormVersion.form_id,
+        ).filter(
+            Form.organization_id == user.organization_id,
+            FormVersion.id.in_(version_ids),
+        ).order_by(
+            FormVersion.form_id.asc(),
+            FormVersion.version_number.asc(),
+            FormVersion.id.asc(),
+        ).all()
+    elif requested_form_id is not None:
+        versions = db.query(FormVersion).filter_by(
+            form_id=requested_form_id,
+        ).order_by(FormVersion.version_number.asc()).all()
+    else:
+        versions = []
+    for version in versions:
+        versions_by_id.setdefault(version.form_id, []).append(version)
+
+    result = {}
+    for form in forms:
+        form_versions = versions_by_id.get(form.id, [])
+        if form_versions:
+            result[form.id] = [{
+                "version_id": version.id,
+                "version_number": version.version_number,
+                "schema": version.schema,
+            } for version in form_versions]
+        else:
+            result[form.id] = [{
+                "version_id": None,
+                "schema": form.schema,
+            }]
+    return result
+
+
+def _export_statistical_file(
+    format_name: str,
+    project_id: int | None,
+    form_id: int | None,
+    review_status: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    user: User,
+    db: Session,
+):
+    rows = export_rows(
+        user, db, project_id, form_id, review_status, date_from, date_to,
+        include_answers=True,
+    )
+    schemas = _statistical_export_schemas(db, user, rows, form_id)
+    try:
+        content = write_statistical_export(rows, schemas, format_name)
+    except StatisticalExportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_submission_export(
+        db, user, format_name, project_id, form_id, review_status,
+        date_from, date_to, len(rows),
+    )
+    extension = "sav" if format_name == "sav" else "dta"
+    media_type = (
+        "application/x-spss-sav"
+        if format_name == "sav"
+        else "application/x-stata-dta"
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="field-submissions.{extension}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/submissions/export.sav")
+def export_sav(
+    project_id: int | None = None,
+    form_id: int | None = None,
+    review_status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user: User = Depends(require_data_access),
+    db: Session = Depends(get_db),
+):
+    return _export_statistical_file(
+        "sav", project_id, form_id, review_status, date_from, date_to, user, db,
+    )
+
+
+@app.get("/api/submissions/export.dta")
+def export_dta(
+    project_id: int | None = None,
+    form_id: int | None = None,
+    review_status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    user: User = Depends(require_data_access),
+    db: Session = Depends(get_db),
+):
+    return _export_statistical_file(
+        "dta", project_id, form_id, review_status, date_from, date_to, user, db,
+    )
+
+
+_EXPORT_METADATA_COLUMNS = [
+    "submission_id", "unique_instance_id", "form_id", "form_version_id",
+    "project_id", "enumerator_id", "submitted_at", "server_received_at",
+    "review_status", "flag_reason", "resolution_note", "duplicate_of",
+    "latitude", "longitude", "gps_accuracy", "gps_captured_at",
+]
+
+
+def _dedicated_submission_export_rows(
+    db: Session,
+    user: User,
+    cleaned: bool,
+    project_id: int | None = None,
+    form_id: int | None = None,
+    form_version_id: int | None = None,
+):
+    query = db.query(Submission).filter_by(organization_id=user.organization_id)
+    if project_id is not None:
+        query = query.filter(Submission.project_id == project_id)
+    if form_id is not None:
+        query = query.filter(Submission.form_id == form_id)
+    pinned_order: list[str] = []
+    if form_version_id is not None:
+        version = (
+            db.query(FormVersion)
+            .join(Form, Form.id == FormVersion.form_id)
+            .filter(FormVersion.id == form_version_id, Form.organization_id == user.organization_id)
+            .first()
+        )
+        if not version:
+            raise HTTPException(404, "Form version not found")
+        query = query.filter(Submission.form_version_id == version.id)
+        pinned_order = [
+            f["name"] for f in (version.schema or {}).get("fields", [])
+            if isinstance(f, dict) and f.get("name")
+        ]
+    submissions = scope_submission_query(query, user, db).order_by(
+        Submission.submitted_at.asc(), Submission.id.asc(),
+    ).all()
+    question_codes = set()
+    for row in submissions:
+        question_codes.update((row.answers or {}).keys())
+    overrides = {}
+    if submissions:
+        for override in db.query(FieldOverride).filter(
+            FieldOverride.submission_id.in_([row.id for row in submissions])
+        ).order_by(FieldOverride.edited_at.asc(), FieldOverride.id.asc()).all():
+            overrides.setdefault(override.submission_id, {})[override.question_code] = (
+                override.new_value
+            )
+    metadata = list(_EXPORT_METADATA_COLUMNS)
+    # Pinned form version: columns follow the questionnaire's own order, so a
+    # later edit to the form can never shift or reorder an earlier export.
+    # Codes not in the schema (legacy/imported) are appended alphabetically.
+    stable_questions = [c for c in pinned_order if c in question_codes or form_version_id is not None]
+    stable_questions += sorted(question_codes - set(stable_questions))
+    # A question code equal to a metadata column must not overwrite it.
+    column_for = {
+        code: (f"answer_{code}" if code in metadata else code)
+        for code in stable_questions
+    }
+    output = []
+    for row in submissions:
+        values = dict(row.answers or {})
+        if cleaned:
+            values.update(overrides.get(row.id, {}))
+        item = {
+            "submission_id": row.id,
+            "unique_instance_id": row.instance_id,
+            "form_id": row.form_id,
+            "form_version_id": row.form_version_id,
+            "project_id": row.project_id,
+            "enumerator_id": row.enumerator_id,
+            "submitted_at": _iso_timestamp(row.submitted_at),
+            "server_received_at": _iso_timestamp(row.server_received_at),
+            "review_status": row.review_status,
+            "flag_reason": row.flag_reason,
+            "resolution_note": row.resolution_note,
+            "duplicate_of": row.duplicate_of,
+            "latitude": row.latitude,
+            "longitude": row.longitude,
+            "gps_accuracy": row.gps_accuracy,
+            "gps_captured_at": _iso_timestamp(row.gps_captured_at),
+        }
+        for code in stable_questions:
+            value = values.get(code)
+            if value is None:
+                cell = ""
+            elif isinstance(value, (dict, list)):
+                cell = json.dumps(value, ensure_ascii=False)
+            else:
+                cell = value
+            item[column_for[code]] = cell
+        item = {_spreadsheet_safe_cell(k): _spreadsheet_safe_cell(v) for k, v in item.items()}
+        output.append((item, [_spreadsheet_safe_cell(c) for c in metadata + [column_for[c] for c in stable_questions]]))
+    return output
+
+
+@app.get("/api/submissions/export.raw.csv")
+def export_raw_csv(
+    project_id: int | None = None, form_id: int | None = None, form_version_id: int | None = None,
+    user: User = Depends(require_data_access), db: Session = Depends(get_db),
+):
+    return _stream_stable_submission_csv(db, user, False, project_id, form_id, form_version_id)
+
+
+@app.get("/api/submissions/export.cleaned.csv")
+def export_cleaned_csv(
+    project_id: int | None = None, form_id: int | None = None, form_version_id: int | None = None,
+    user: User = Depends(require_data_access), db: Session = Depends(get_db),
+):
+    return _stream_stable_submission_csv(db, user, True, project_id, form_id, form_version_id)
+
+
+def _stream_stable_submission_csv(
+    db: Session, user: User, cleaned: bool,
+    project_id: int | None = None, form_id: int | None = None, form_version_id: int | None = None,
+):
+    rows = _dedicated_submission_export_rows(db, user, cleaned, project_id, form_id, form_version_id)
+    buf = io.StringIO(newline="")
+    if not rows:
+        writer = csv.DictWriter(buf, fieldnames=_EXPORT_METADATA_COLUMNS)
+        writer.writeheader()
+    else:
+        columns = rows[0][1]
+        writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        for item, _ in rows:
+            writer.writerow(item)
+    write_audit(db, user, "submission_export", "submissions", "", {
+        "format": "cleaned_csv" if cleaned else "raw_csv",
+        "row_count": len(rows),
+    })
+    db.commit()
+    kind = "cleaned" if cleaned else "raw"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="field-submissions-{kind}.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 @app.get("/api/submissions/export.json")
 def export_json(

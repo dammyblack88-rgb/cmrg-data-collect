@@ -200,10 +200,11 @@ class SubmissionImportTests(unittest.TestCase):
         self.assertEqual(rows[0].cells[0], "LAGOS")
 
     def test_authorized_import_is_idempotent_and_audited(self):
+        submission_date = datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S").upper()
         content = (
             "Submission Date,Username,Duration,audio1,audio2,State,Region,"
             "Retailer's Code,GP-Latitude,GP-Longitude,GP-Accuracy,KEY\n"
-            "20-NOV-2026 10:00:00,field-user,120,local-demo-audio/one.wav,,"
+            f"{submission_date},field-user,120,local-demo-audio/one.wav,,"
             "LAGOS,Lagos,R-LG148,6.7190623,3.4023109,4.8,uuid:row-one\n"
         ).encode()
         upload = {"file": ("sample.csv", content, "text/csv")}
@@ -399,8 +400,7 @@ class SubmissionImportTests(unittest.TestCase):
     def test_promotional_video_requires_media_directory_configuration(self):
         with patch.object(main.settings, "promotional_media_dir", None):
             response = self.client.get("/api/promotional-videos/welcome")
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("not configured", response.json()["detail"])
+        self.assertEqual(response.status_code, 204)
 
 
 if __name__ == "__main__":

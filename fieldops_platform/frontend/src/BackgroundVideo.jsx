@@ -13,6 +13,25 @@ export default function BackgroundVideo({
   const [motionAllowed, setMotionAllowed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [available, setAvailable] = useState(null);
+
+  useEffect(() => {
+    if (!active || !motionAllowed) {
+      setAvailable(false);
+      return undefined;
+    }
+    let cancelled = false;
+    fetch(`/api/promotional-videos/${encodeURIComponent(videoId)}`, { method: 'HEAD' })
+      .then((response) => {
+        if (!cancelled) setAvailable(response.ok && response.status !== 204);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, motionAllowed, videoId]);
 
   useEffect(() => {
     const connection = navigator.connection;
@@ -57,7 +76,7 @@ export default function BackgroundVideo({
     }
   }, [active, loaded, visible]);
 
-  const source = active && motionAllowed && loaded
+  const source = active && motionAllowed && loaded && available === true
     ? `/api/promotional-videos/${encodeURIComponent(videoId)}`
     : undefined;
 

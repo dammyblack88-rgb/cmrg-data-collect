@@ -314,10 +314,12 @@ export default function SituationRoom({
   const [selectedLocation, setSelectedLocation] = useState(null);
   const [locationError, setLocationError] = useState('');
   const [loadingLocation, setLoadingLocation] = useState(false);
-  const locationRequestId = useRef(0);
+  const [selectedEnumerator, setSelectedEnumerator] = useState(null);
+  const [enumeratorDetail, setEnumeratorDetail] = useState(null);
+  const [loadingEnumeratorDetail, setLoadingEnumeratorDetail] = useState(false);
   const [messengerOpen, setMessengerOpen] = useState(false);
-  const [messengerTarget, setMessengerTarget] = useState(null);
-  const [messengerRequestKey, setMessengerRequestKey] = useState(0);
+  const [messengerEnumeratorId, setMessengerEnumeratorId] = useState(null);
+  const locationRequestId = useRef(0);
   const [transcriptionWarnings, setTranscriptionWarnings] = useState({});
   const handleTranscriptQualityChange = useCallback((submissionId, needsReview) => {
     setTranscriptionWarnings(current => ({
@@ -329,6 +331,10 @@ export default function SituationRoom({
   const mapPanelRef = useRef(null);
   apiRef.current = api;
   const loadPhotoBlob = useCallback(
+    path => apiRef.current(path, { responseType: 'blob' }),
+    [],
+  );
+  const apiBlob = useCallback(
     path => apiRef.current(path, { responseType: 'blob' }),
     [],
   );
@@ -528,15 +534,34 @@ export default function SituationRoom({
     }
   };
 
-  const openMessenger = (enumeratorId, submission = null) => {
-    setMessengerTarget(enumeratorId ? {
-      enumeratorId,
-      submission,
-      requestKey: Date.now(),
-    } : null);
-    setMessengerRequestKey(value => value + 1);
+  const openEnumerator = async person => {
+    setSelectedEnumerator(person);
+    setEnumeratorDetail(null);
+    setLoadingEnumeratorDetail(true);
+    try {
+      const query = mapProjectId ? `?project_id=${encodeURIComponent(mapProjectId)}` : '';
+      setEnumeratorDetail(
+        await apiRef.current(
+          `/api/situation-room/enumerators/${person.user_id}${query}`,
+        ),
+      );
+    } catch (error) {
+      setLoadError(`Could not load enumerator activity: ${error.message}`);
+    } finally {
+      setLoadingEnumeratorDetail(false);
+    }
+  };
+
+  const closeEnumerator = () => {
+    setSelectedEnumerator(null);
+    setEnumeratorDetail(null);
+  };
+
+  const openEnumeratorMessenger = person => {
+    setMessengerEnumeratorId(person.user_id);
     setMessengerOpen(true);
   };
+
 
   const importBoundary = async event => {
     const file = event.target.files?.[0];
@@ -617,9 +642,6 @@ export default function SituationRoom({
         </div>
         <button className="situation-header-refresh" onClick={refresh} disabled={loading}>
           {loading ? 'Refreshing…' : '↻ Refresh'}
-        </button>
-        <button className="situation-dispatch-button" onClick={() => openMessenger(null)}>
-          Dispatch messenger
         </button>
       </div>
 
@@ -843,9 +865,6 @@ export default function SituationRoom({
                       Sync: {person.sync_status || 'unknown'}<br />
                       GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}<br />
                       Battery {person.battery == null ? 'unknown' : `${person.battery}%`}<br />
-                      <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
-                        Message Enumerator
-                      </button>
                     </Popup>
                   </Marker>
                 ))}
@@ -898,20 +917,6 @@ export default function SituationRoom({
                         >
                           Inspect location
                         </button>
-                        <button
-                          type="button"
-                          className="situation-message-button"
-                          disabled={!interview.can_message_enumerator}
-                          onClick={() => openMessenger(interview.enumerator_id, {
-                            id: interview.id,
-                            enumeratorId: interview.enumerator_id,
-                            projectId: interview.project_id,
-                            formTitle: interview.form_title,
-                            outletCode: interview.outlet_code,
-                          })}
-                        >
-                          {interview.can_message_enumerator ? 'QC presets' : 'No linked field account'}
-                        </button>
                       </Popup>
                     </CircleMarker>
                   </React.Fragment>
@@ -937,16 +942,26 @@ export default function SituationRoom({
           </div>
           <div className="situation-enumerator-list" aria-label="Enumerator locations">
             {visibleEnumerators.length ? visibleEnumerators.map(person => (
-              <article className={`situation-enumerator ${person.tracking_status}`} key={person.user_id}>
+              <article
+                className={`situation-enumerator ${person.tracking_status}`}
+                key={person.user_id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Inspect ${person.name}`}
+                onClick={() => openEnumerator(person)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    openEnumerator(person);
+                  }
+                }}
+              >
                 <span className="situation-status-dot" aria-hidden="true" />
                 <div>
                   <strong>{person.name}</strong>
                   <small>{person.tracking_status === 'live' ? 'Live' : person.tracking_status.replace('_', ' ')}</small>
                   <small>{formatAge(person.age_seconds)} · GPS ±{person.accuracy == null ? '—' : `${Math.round(person.accuracy)}m`}</small>
                   <small>Sync: {person.sync_status || 'unknown'}{person.capture_source === 'offline_sync' ? ' · offline capture' : ''}</small>
-                  <button type="button" className="situation-message-button" onClick={() => openMessenger(person.user_id)}>
-                    Message Enumerator
-                  </button>
                 </div>
                 <span className="situation-battery">{person.battery == null ? '—' : `${person.battery}%`}</span>
               </article>
@@ -957,6 +972,118 @@ export default function SituationRoom({
             )}
           </div>
         </div>
+        {selectedEnumerator && (
+          <aside className="situation-enumerator-inspector" aria-label="Enumerator activity inspector">
+            <div className="section-head">
+              <div>
+                <h4>{selectedEnumerator.name}</h4>
+                <p className="muted">
+                  {selectedEnumerator.tracking_status === 'live'
+                    ? 'Live location'
+                    : selectedEnumerator.tracking_status.replaceAll('_', ' ')}
+                </p>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => openEnumeratorMessenger(selectedEnumerator)}
+                >
+                  Contact enumerator
+                </button>
+                <button type="button" className="text-btn" onClick={closeEnumerator}>
+                  Close
+                </button>
+              </div>
+            </div>
+            {loadingEnumeratorDetail && <p role="status">Loading enumerator activity…</p>}
+            {enumeratorDetail && (
+              <>
+                <dl className="situation-location-details">
+                  <dt>Name</dt>
+                  <dd>{enumeratorDetail.enumerator.name}</dd>
+                  <dt>Tracking</dt>
+                  <dd>{enumeratorDetail.enumerator.tracking_status.replaceAll('_', ' ')}</dd>
+                  <dt>Last known location</dt>
+                  <dd>
+                    {enumeratorDetail.enumerator.location
+                      ? `${enumeratorDetail.enumerator.location.latitude.toFixed(5)}, ${enumeratorDetail.enumerator.location.longitude.toFixed(5)}`
+                      : 'No location received'}
+                  </dd>
+                  <dt>Location update</dt>
+                  <dd>
+                    {enumeratorDetail.enumerator.location?.recorded_at
+                      ? submissionTime(enumeratorDetail.enumerator.location.recorded_at)
+                      : 'No location timestamp'}
+                  </dd>
+                  <dt>GPS accuracy</dt>
+                  <dd>
+                    {enumeratorDetail.enumerator.location?.accuracy == null
+                      ? 'Unavailable'
+                      : `±${Math.round(enumeratorDetail.enumerator.location.accuracy)}m`}
+                  </dd>
+                  <dt>Active assignments</dt>
+                  <dd>{enumeratorDetail.active_assignment_count}</dd>
+                  <dt>Submissions</dt>
+                  <dd>
+                    {enumeratorDetail.submission_activity.completed} completed ·{' '}
+                    {enumeratorDetail.submission_activity.pending} pending ·{' '}
+                    {enumeratorDetail.submission_activity.flagged} flagged
+                  </dd>
+                </dl>
+                <h4>Current assignment</h4>
+                {enumeratorDetail.assignments.slice(0, 5).map(assignment => (
+                  <article className="form-row" key={assignment.id}>
+                    <div>
+                      <b>{assignment.project_name}</b>
+                      <small>
+                        {assignment.form_title} · {assignment.status}
+                        {assignment.target_count ? ` · Target ${assignment.target_count}` : ''}
+                      </small>
+                      {assignment.instructions && <small>{assignment.instructions}</small>}
+                      {assignment.due_at && <small>Due {submissionTime(assignment.due_at)}</small>}
+                      {assignment.assigned_by && <small>Assigned by {assignment.assigned_by}</small>}
+                    </div>
+                  </article>
+                ))}
+                <h4>Recent submissions</h4>
+                {enumeratorDetail.recent_submissions.slice(0, 5).map(submission => (
+                  <article className="form-row" key={submission.id}>
+                    <div>
+                      <b>Submission #{submission.id}</b>
+                      <small>
+                        {submission.review_status.replaceAll('_', ' ')} ·{' '}
+                        {submissionTime(submission.submitted_at)}
+                      </small>
+                      {submission.quality_flags?.length > 0 && (
+                        <small>QC: {submission.quality_flags.join(', ')}</small>
+                      )}
+                    </div>
+                  </article>
+                ))}
+                {!enumeratorDetail.recent_submissions.length && (
+                  <p className="muted">No authorized submissions recorded for this assignment.</p>
+                )}
+                <h4>Relevant evidence</h4>
+                {enumeratorDetail.evidence.slice(0, 8).map(item => (
+                  <article className="form-row" key={item.id}>
+                    <div>
+                      <b>{item.name}</b>
+                      <small>
+                        Submission #{item.submission_id} · {item.content_type}
+                        {item.audio_review_status ? ` · ${item.audio_review_status}` : ''}
+                      </small>
+                      <small>SHA-256 {item.sha256}</small>
+                    </div>
+                  </article>
+                ))}
+                {!enumeratorDetail.evidence.length && (
+                  <p className="muted">No relevant evidence uploaded.</p>
+                )}
+              </>
+            )}
+          </aside>
+        )}
         {selectedInterview && (
           <aside className="situation-location-inspector" aria-label="Submission location details">
             <div className="section-head">
@@ -1069,19 +1196,27 @@ export default function SituationRoom({
           ))}
         </div>
       </section>
+
       {messengerOpen && (
         <FieldMessenger
-          api={api}
-          apiBlob={loadPhotoBlob}
-          projects={mapData?.projects || []}
-          enumerators={enumerators}
-          initialEnumeratorId={messengerTarget?.enumeratorId || null}
-          initialProjectId={messengerTarget?.submission?.projectId || null}
-          initialSubmission={messengerTarget?.submission || null}
-          onSubmissionReviewed={() => refresh()}
-          requestKey={messengerTarget?.requestKey || messengerRequestKey}
-          refreshKey={refreshKey}
-          onClose={() => setMessengerOpen(false)}
+          api={apiRef.current}
+          apiBlob={apiBlob}
+          projects={(mapData?.projects || []).map(project => ({
+            project_id: project.project_id,
+            project_name: project.project_name,
+          }))}
+          enumerators={enumerators.map(person => ({
+            user_id: person.user_id,
+            name: person.name,
+          }))}
+          initialEnumeratorId={messengerEnumeratorId}
+          initialProjectId={mapProjectId || null}
+          requestKey={refreshKey ?? 0}
+          refreshKey={refreshKey ?? 0}
+          onClose={() => {
+            setMessengerOpen(false);
+            setMessengerEnumeratorId(null);
+          }}
         />
       )}
 
@@ -1197,20 +1332,6 @@ export default function SituationRoom({
                     />
                   </td>
                   <td>
-                    <button
-                      className="situation-message-button"
-                      type="button"
-                      disabled={!submission.can_message_enumerator || !submission.project_id}
-                      onClick={() => openMessenger(submission.enumerator_id, {
-                        id: submission.id,
-                        enumeratorId: submission.enumerator_id,
-                        projectId: submission.project_id,
-                        formTitle: submission.form_title,
-                        outletCode: submission.outlet_code,
-                      })}
-                    >
-                      {submission.can_message_enumerator ? 'QC presets' : 'No linked field account'}
-                    </button>
                     {transcriptionWarnings[submission.id] && (
                       <small className="transcript-qc-warning" role="status">
                         Transcript flagged for audio QC

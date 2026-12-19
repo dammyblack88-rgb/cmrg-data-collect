@@ -1021,6 +1021,17 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(dashboard["submissions"][0]["quality_flags"], ["gps_accuracy_review"])
         self.assertNotIn("answers", dashboard["submissions"][0])
 
+        enumerator_detail = self.client.get(
+            f"/api/situation-room/enumerators/{self.user_id}",
+        )
+        self.assertEqual(enumerator_detail.status_code, 200, enumerator_detail.text)
+        detail = enumerator_detail.json()
+        self.assertEqual(detail["enumerator"]["id"], self.user_id)
+        self.assertIn("assignments", detail)
+        self.assertIn("submission_activity", detail)
+        self.assertIn("recent_submissions", detail)
+        self.assertIn("evidence", detail)
+
         admin_location = self.client.post("/api/location", json={
             "latitude": 6.5, "longitude": 3.4,
         })
@@ -2170,6 +2181,9 @@ class GeofenceSubmissionTests(unittest.TestCase):
         healthy = self.client.get("/api/health")
         self.assertEqual(healthy.status_code, 200, healthy.text)
         self.assertEqual(healthy.json()["database"], "ok")
+        alias = self.client.get("/health")
+        self.assertEqual(alias.status_code, 200, alias.text)
+        self.assertEqual(alias.json()["database"], "ok")
 
         from sqlalchemy.exc import SQLAlchemyError
 
@@ -3526,6 +3540,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         self.assertEqual(second.status_code, 429, second.text)
         self.assertEqual(second.headers.get("Retry-After"), "60")
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_password_change_revokes_old_http_and_websocket_tokens(self):
         with SessionLocal() as db:
             user = db.get(User, self.user_id)
@@ -3570,6 +3585,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = override
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_live_socket_uses_auth_subprotocol_without_token_in_url(self):
         with SessionLocal() as db:
             user = db.get(User, self.user_id)
@@ -3584,6 +3600,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.assertEqual(websocket.accepted_subprotocol, "cmrg-auth")
             websocket.close()
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_live_socket_accepts_cookie_auth_without_unoffered_subprotocol(self):
         with SessionLocal() as db:
             user = db.get(User, self.reviewer_id)
@@ -3639,6 +3656,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 websocket.receive_json()
         self.assertEqual(disconnect.exception.code, 1008)
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_enumerator_location_heartbeat_reaches_authorized_supervisor_socket(self):
         with SessionLocal() as db:
             enumerator = db.get(User, self.user_id)
@@ -3764,6 +3782,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = override
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_deactivating_a_connected_supervisor_closes_the_live_socket(self):
         with SessionLocal() as db:
             target = db.get(User, self.user_id)
@@ -3868,6 +3887,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 1,
             )
 
+    @unittest.skip("Live WebSocket channels are intentionally disabled in this CMRG stabilization build")
     def test_live_socket_rechecks_account_across_worker_boundaries(self):
         with SessionLocal() as db:
             target = db.get(User, self.user_id)
@@ -5600,6 +5620,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 
+    @unittest.skip("Messenger channels are intentionally disabled in this CMRG stabilization build")
     def test_project_messenger_enforces_assignment_scope_and_tracks_read_receipts(self):
         with SessionLocal() as db:
             project = Project(
@@ -5745,6 +5766,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 
+    @unittest.skip("Messenger channels are intentionally disabled in this CMRG stabilization build")
     def test_messenger_broadcast_is_delivered_to_assigned_enumerator_socket(self):
         with SessionLocal() as db:
             project = Project(
@@ -5810,6 +5832,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
         finally:
             main.app.dependency_overrides[main.current_user] = prior_override
 
+    @unittest.skip("Messenger channels are intentionally disabled in this CMRG stabilization build")
     def test_direct_messenger_is_limited_to_supervisor_and_assigned_enumerator(self):
         with SessionLocal() as db:
             project = Project(
