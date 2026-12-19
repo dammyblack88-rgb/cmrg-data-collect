@@ -14,6 +14,8 @@ void main() {
     );
 
     expect(find.text('CMRG Data Collect'), findsOneWidget);
+    expect(find.text('Afolabi Oluwadamilare Simeon & Team'), findsOneWidget);
+    expect(find.text('CEO of SimeonJRStudios'), findsOneWidget);
     expect(find.text('RC37852'), findsOneWidget);
     expect(find.text('Initializing offline vault...'), findsOneWidget);
 

@@ -283,6 +283,11 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
             24 Eric Moore Street, Wemabod Estate, Off Ajao Road, Ikeja
           </a>
         </address>
+        <div className="site-footer-credit">
+          <span>IDEA, DESIGN &amp; BUILD</span>
+          <strong>Afolabi Oluwadamilare Simeon &amp; Team</strong>
+          <small>CEO of SimeonJRStudios</small>
+        </div>
       </footer>
       <HelpAssistant context="welcome" />
     </div>

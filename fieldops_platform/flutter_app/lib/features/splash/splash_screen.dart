@@ -59,6 +59,26 @@ class _SplashScreenState extends State<SplashScreen>
                     style: Theme.of(context).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'IDEA, DESIGN & BUILD',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Afolabi Oluwadamilare Simeon & Team',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'CEO of SimeonJRStudios',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                   const SizedBox(height: 26),
                   CmrgDataMatrixIndicator(
                     label: 'Initializing offline vault...',
