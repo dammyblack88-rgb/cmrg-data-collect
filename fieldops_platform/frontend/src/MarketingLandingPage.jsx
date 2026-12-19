@@ -22,6 +22,18 @@ const capabilities = [
   ['Finance controls', 'Prepare approved-submission payout batches with separate administrator approval and bank-instruction exports. No live transfer is initiated.'],
 ];
 
+const researchServices = [
+  ['Ad hoc studies', 'Focused, one-time research designed around a specific CMRG client question.'],
+  ['Advertising research', 'Creative, campaign and media testing that turns audience response into practical decisions.'],
+  ['Brand health tracker', 'Repeatable tracking of awareness, consideration, preference and brand performance.'],
+  ['Customer intercept surveys', 'Immediate feedback at stores, events, service points or relevant customer moments.'],
+  ['Customer satisfaction surveys', 'Understand satisfaction, friction, loyalty and the actions that improve customer experience.'],
+  ['Usage, habits & attitude', 'Explore product usage, routines, motivations and attitudes across consumer segments.'],
+  ['Distribution checks', 'Verify product availability, display compliance, pricing and outlet coverage in the field.'],
+  ['Full-mix product testing', 'Test names, concepts, packaging, product attributes and related propositions with consumers.'],
+  ['Opinion poll studies', 'Measure public or stakeholder opinion with transparent sampling, quality and reporting controls.'],
+];
+
 const departments = [
   [
     '01',
@@ -72,6 +84,7 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
         <nav className="site-nav" aria-label="Main navigation">
           <a href="#workflow">How it works</a>
           <a href="#platform">Platform</a>
+          <a href="#services">Services</a>
           <a href="#video-stories">Watch CMRG</a>
           <a href="#departments">Our departments</a>
           <a href="#ownership">Ownership</a>
@@ -138,6 +151,24 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
             {capabilities.map(([title, description], index) => (
               <article className="capability-card" key={title}>
                 <span className="capability-number">0{index + 1}</span>
+                <h3>{title}</h3>
+                <p>{description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="services-section" id="services" aria-labelledby="services-title">
+          <div className="section-heading">
+            <div>
+              <p className="site-eyebrow">CMRG RESEARCH SERVICES</p>
+              <h2 id="services-title">One platform for the full<br />scope of CMRG research.</h2>
+            </div>
+            <p>Configure each project for the method CMRG needs, then use the same field, evidence and reporting workflow.</p>
+          </div>
+          <div className="services-grid">
+            {researchServices.map(([title, description]) => (
+              <article className="service-card" key={title}>
                 <h3>{title}</h3>
                 <p>{description}</p>
               </article>
@@ -244,7 +275,19 @@ export default function MarketingLandingPage({ onLogin, onTry, onCreate }) {
           <CmrgBrandLogo compact />
           <span><strong>CMRG <em>DATA COLLECT</em></strong><small>REAL PEOPLE · REAL DATA</small></span>
         </a>
-        <span>Communication &amp; Marketing Research Group</span>
+        <address className="site-footer-contact">
+          <span>Communication &amp; Marketing Research Group</span>
+          <a href="mailto:info@cmrgltd.com">info@cmrgltd.com</a>
+          <a href="tel:+2349060640278">+234 (0) 906 064 0278</a>
+          <a href="https://maps.app.goo.gl/VwT8V55DdL5ttr1v5" target="_blank" rel="noreferrer">
+            24 Eric Moore Street, Wemabod Estate, Off Ajao Road, Ikeja
+          </a>
+        </address>
+        <div className="site-footer-credit">
+          <span>IDEA, DESIGN &amp; BUILD</span>
+          <strong>Afolabi Oluwadamilare Simeon &amp; Team</strong>
+          <small>CEO of SimeonJRStudios</small>
+        </div>
       </footer>
       <HelpAssistant context="welcome" />
     </div>
