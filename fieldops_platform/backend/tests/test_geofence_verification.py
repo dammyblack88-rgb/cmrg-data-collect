@@ -315,6 +315,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 "/api/projects",
                 json={
                     "name": "Consumer study",
+                    "service_type": "Consumer usage, habit and attitude study",
                     "client_name": "North Coast Foods",
                     "client_organization": "North Coast Research",
                     "client_contact": "research@example.test",
@@ -326,6 +327,7 @@ class GeofenceSubmissionTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             project = response.json()
             project_id = project["id"]
+            self.assertEqual(project["service_type"], "Consumer usage, habit and attitude study")
             self.assertEqual(project["client_name"], "North Coast Foods")
             self.assertEqual(project["objectives"], "Measure consumer awareness.")
 
@@ -334,6 +336,12 @@ class GeofenceSubmissionTests(unittest.TestCase):
                 json={"start_date": "2027-01-01"},
             )
             self.assertEqual(invalid_update.status_code, 422)
+
+            invalid_service = self.client.patch(
+                f"/api/projects/{project_id}",
+                json={"service_type": "Unsupported external service"},
+            )
+            self.assertEqual(invalid_service.status_code, 422)
 
             updated = self.client.patch(
                 f"/api/projects/{project_id}",

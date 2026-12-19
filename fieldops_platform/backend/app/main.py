@@ -1888,8 +1888,21 @@ _PROJECT_DETAIL_FIELDS = {
     "client_name": 240,
     "client_organization": 240,
     "client_contact": 240,
+    "service_type": 80,
     "objectives": 2000,
 }
+
+CMRG_SERVICE_TYPES = frozenset({
+    "Ad hoc study",
+    "Advertising research",
+    "Brand health tracker",
+    "Customer intercept survey",
+    "Customer satisfaction survey",
+    "Consumer usage, habit and attitude study",
+    "Distribution check",
+    "Full-mix consumer product test",
+    "Opinion poll study",
+})
 
 
 def _project_date_value(value, field_name: str):
@@ -1945,6 +1958,8 @@ def _apply_project_details(project: Project, payload: dict) -> set[str]:
                 422,
                 f"{key} must be text of {limit} characters or fewer",
             )
+        if key == "service_type" and value.strip() and value.strip() not in CMRG_SERVICE_TYPES:
+            raise HTTPException(422, "service_type is not a supported CMRG research service")
         metadata[key] = value.strip()
         changed.add(key)
     for key in ("start_date", "end_date"):
