@@ -2,10 +2,16 @@
 
 ## Repository policy
 
-The initial repository should be private. CMRG can add members, a GitHub
-organization and additional reviewers after CMRG owns the account. If CMRG
-explicitly approves public-source release, separately review secrets, licences,
-privacy text and third-party assets before changing visibility.
+CMRG approved public-source visibility for
+https://github.com/dammyblack88-rgb/cmrg-data-collect. Public visibility does
+not transfer or waive ownership, security obligations or third-party licences.
+Before production use, CMRG should transfer the repository to a CMRG-owned
+GitHub organisation/account and require MFA for every administrator and
+maintainer.
+
+Public source does not make secrets public. `.env`, database files, respondent
+media, backups, release keystores, signing properties and runtime secret files
+must remain excluded and untracked.
 
 Recommended repository name:
 
