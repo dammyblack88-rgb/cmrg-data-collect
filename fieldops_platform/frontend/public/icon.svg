@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="26" fill="#F04E45"/>
+  <rect x="13" y="13" width="102" height="102" rx="19" fill="#fff"/>
+  <text x="64" y="43" fill="#0D0F12" font-family="Arial,sans-serif" font-size="17" font-weight="700" text-anchor="middle">CMRG Ltd</text>
+  <text x="64" y="56" fill="#667085" font-family="Arial,sans-serif" font-size="7" text-anchor="middle">RC37852</text>
+  <g fill="#F04E45">
+    <rect x="31" y="66" width="18" height="18" rx="4"/>
+    <rect x="55" y="66" width="18" height="18" rx="4"/>
+    <rect x="79" y="66" width="18" height="18" rx="4"/>
+    <rect x="31" y="90" width="18" height="18" rx="4"/>
+    <rect x="55" y="90" width="18" height="18" rx="4"/>
+    <rect x="79" y="90" width="18" height="18" rx="4"/>
+  </g>
+</svg>

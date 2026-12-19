@@ -1,0 +1,85 @@
+.submission-media-review {
+  margin-top: 16px;
+}
+
+.submission-media-review .form-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.submission-media-review .form-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.submission-media-review img,
+.submission-media-review video {
+  display: block;
+  max-width: min(100%, 560px);
+  max-height: 420px;
+  margin-top: 12px;
+  border-radius: 8px;
+}
+
+.submission-media-review audio {
+  display: block;
+  width: min(100%, 560px);
+  margin-top: 12px;
+}
+
+.media-transcript {
+  max-width: 560px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #e6e3df;
+  border-radius: 10px;
+  background: #fbfaf8;
+}
+
+.media-transcript h5 {
+  margin: 0 0 8px;
+}
+
+.media-transcript-text {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.media-transcript-warning,
+.transcript-qc-warning {
+  display: block;
+  margin-top: 8px;
+  color: #8a4b08;
+  font-size: 0.85rem;
+}
+
+.media-transcript-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.audio-review-status {
+  display: inline-flex;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: #edf0f4;
+  color: #596270;
+  font-size: 0.8rem;
+  text-transform: capitalize;
+}
+
+.audio-review-status.verified {
+  background: #e8f6ed;
+  color: #227447;
+}
+
+.audio-review-status.issue {
+  background: #fff0f1;
+  color: #a21c2c;
+}

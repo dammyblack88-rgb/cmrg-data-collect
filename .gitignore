@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.staging-secrets/
+*.jks
+**/android/key.properties
+*.secrets.json
+*.secrets.json.lock
+**/.secrets-*.tmp
+
+# Node
+node_modules/
+dist/
+
+# Flutter/Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+build/
+coverage/
+
+# Generated application data
+backups/
+uploads/
+/data/
+/fieldops_platform/data/
+/fieldops_platform/backend/data/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
